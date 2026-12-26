@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Info, Lightbulb, Lock, LockOpen, Plus, ShieldCheck, Shuffle, Sparkles, Trash2, Users, Wand2, X } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -49,11 +50,12 @@ const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-pri
 /** Used by the admin and by professors the admin has given permission. The server enforces the scope. */
 export default function TimetableManager() {
   const toast = useToast(); const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
   const classes = useQuery({ queryKey: ['tt', 'classes'], queryFn: () => api.get('/timetable/classes'), retry: false });
   const access = useQuery({ queryKey: ['tt', 'perm-me'], queryFn: () => api.get('/timetable/permissions/me'), retry: false });
-  const [deptId, setDeptId] = useState('');
-  const [semester, setSemester] = useState('');
-  const [tab, setTab] = useState('schedule');
+  const [deptId, setDeptId] = useState(() => searchParams.get('deptId') || '');
+  const [semester, setSemester] = useState(() => searchParams.get('semester') || '');
+  const [tab, setTab] = useState(() => searchParams.get('tab') === 'teachers' ? 'teachers' : 'schedule');
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [sel, setSel] = useState(null);
@@ -68,6 +70,16 @@ export default function TimetableManager() {
   const hodDeptCode = classes.data?.find((c) => c.deptId === access.data?.hodDeptId)?.deptCode || 'your department';
   useEffect(() => { if (!deptId && departments[0]) setDeptId(String(departments[0].deptId)); }, [classes.data, deptId]);
   useEffect(() => { if (!semester && semesters[0]) setSemester(String(semesters[0].semester)); }, [classes.data, deptId, semester]);
+  useEffect(() => {
+    if (!classes.data?.length) return;
+    if (!classes.data.some((c) => String(c.deptId) === deptId)) {
+      setDeptId(String(classes.data[0].deptId));
+      setSemester('');
+    } else if (!classes.data.some((c) => String(c.deptId) === deptId && String(c.semester) === semester)) {
+      const firstSemester = classes.data.find((c) => String(c.deptId) === deptId)?.semester;
+      setSemester(firstSemester ? String(firstSemester) : '');
+    }
+  }, [classes.data, deptId, semester]);
   useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
 
   const saved = useQuery({ queryKey: ['tt', 'slots', divId], queryFn: () => api.get('/timetable/slots', { divisionId: divId }), enabled: !!divId });

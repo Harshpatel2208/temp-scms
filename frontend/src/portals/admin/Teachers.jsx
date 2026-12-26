@@ -56,7 +56,7 @@ export default function Teachers() {
         actions={<Button onClick={() => nav('/admin/users?role=professor')}><Plus className="h-4 w-4" />Add teacher</Button>} />
       <DataTable columns={cols} data={q.data} loading={q.isLoading} pageSize={12} searchPlaceholder="Find teacher…" onRowClick={(x) => setOpen(x.id)}
         toolbar={<div className="flex flex-wrap gap-2"><Select className="w-44" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department"><option value="">All departments</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select>
-          <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></Select><Button variant="outline" onClick={() => nav('/admin/timetable')}><CalendarClock className="h-4 w-4" />Who teaches what</Button></div>} />
+          <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></Select><Button variant="outline" onClick={() => nav(`/admin/timetable?tab=teachers${dept ? `&deptId=${encodeURIComponent(dept)}` : ''}`)}><CalendarClock className="h-4 w-4" />Who teaches what</Button></div>} />
 
       {t && (
         <Dialog open onClose={() => setOpen(null)} title={t.full_name} className="max-w-xl" description={`${t.login_id} · ${t.dept_code}${t.designation ? ` · ${t.designation}` : ''}`}

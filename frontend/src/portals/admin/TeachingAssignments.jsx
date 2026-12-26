@@ -41,6 +41,7 @@ export function TeachingAssignments({ cls }) {
   if (q.isLoading) return <Skeleton className="h-72" />;
   if (q.error) return <EmptyState title="Could not load teaching assignments" hint={q.error.message || 'Reload the page or sign in again, then retry.'} />;
   const { divisions = [], subjects = [], professors = [] } = q.data || {};
+  const faculty = [...professors].sort((a, b) => Number(b.sameDept) - Number(a.sameDept) || a.deptCode.localeCompare(b.deptCode) || a.name.localeCompare(b.name));
   if (!divisions.length) return <EmptyState title="No divisions in this class yet" hint="Create divisions (A, B, C…) in Timetable Setup first." />;
   const unassigned = subjects.filter((s) => s.weekly > 0).reduce((n, s) => n + s.teachers.filter((t) => !cur(s, t)).length, 0);
   const setRow = (s, v) => setPick((p) => ({ ...p, ...Object.fromEntries(s.teachers.map((t) => [`${s.id}|${t.divisionId}`, v])) }));
@@ -62,8 +63,8 @@ export function TeachingAssignments({ cls }) {
                 {divisions.map((d) => (
                   <td key={d.id} className="px-2 py-2"><Select className="h-8 min-w-[170px] text-xs" value={d.mentorId || ''} aria-label={`Class teacher of division ${d.name}`} onChange={(e) => setMentor.mutate({ divisionId: d.id, professorId: e.target.value })}>
                     <option value="">— none —</option>
-                    <optgroup label={`${cls.deptCode} faculty`}>{professors.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-                    {professors.some((p) => !p.sameDept) && <optgroup label="Other departments">{professors.filter((p) => !p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>)}</optgroup>}
+                    <optgroup label={`${cls.deptCode} faculty`}>{faculty.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+                    {faculty.some((p) => !p.sameDept) && <optgroup label="Other departments">{faculty.filter((p) => !p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>)}</optgroup>}
                   </Select></td>
                 ))}
                 <td />
@@ -76,12 +77,12 @@ export function TeachingAssignments({ cls }) {
                       <Select className={`h-8 min-w-[170px] text-xs ${`${s.id}|${t.divisionId}` in pick ? 'border-primary ring-1 ring-primary/40' : ''}`} value={cur(s, t)} aria-label={`${s.name}, division ${divisions.find((d) => d.id === t.divisionId).name}`}
                         onChange={(e) => setPick({ ...pick, [`${s.id}|${t.divisionId}`]: e.target.value })}>
                         <option value="">— not assigned —</option>
-                        <optgroup label={`${cls.deptCode} faculty`}>{professors.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-                        {professors.some((p) => !p.sameDept) && <optgroup label="Other departments">{professors.filter((p) => !p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>)}</optgroup>}
+                        <optgroup label={`${cls.deptCode} faculty`}>{faculty.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+                        {faculty.some((p) => !p.sameDept) && <optgroup label="Other departments">{faculty.filter((p) => !p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>)}</optgroup>}
                       </Select>
                     </td>
                   ))}
-                  <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{professors.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></td>
+                  <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{faculty.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></td>
                 </tr>))}
             </tbody>
           </table>
@@ -91,7 +92,7 @@ export function TeachingAssignments({ cls }) {
           <h3 className="mb-2 text-sm font-semibold">Weekly workload limits</h3>
           <p className="mb-3 text-xs text-muted-foreground">Theory periods count as one hour. Each practical session counts as two hours.</p>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {professors.filter(p=>p.sameDept || taughtIds.has(p.id)).map(p=>{
+            {faculty.filter(p=>p.sameDept || taughtIds.has(p.id)).map(p=>{
               const value=hours[p.id] ?? p.weeklyWorkloadHours ?? 18;
               return <div key={p.id} className="flex items-end gap-2 rounded-md border p-2">
                 <label className="min-w-0 flex-1 text-xs"><span className="mb-1 block truncate font-medium">{p.name}</span>
