@@ -3,7 +3,7 @@ import { Armchair, CalendarDays, Clock, DoorOpen, UserRound } from 'lucide-react
 import { api } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { PageHeader, EmptyState, Skeleton } from '@/components/ui/misc';
+import { PageHeader, EmptyState, ErrorBox, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { useState } from 'react';
 import { cn, fmtDate, WEEKDAYS } from '@/lib/utils';
@@ -32,9 +32,9 @@ export default function SeatCabin() {
 
   return (
     <>
-      <PageHeader title="Seat & cabin finder" description="Find your exam seat and when each of your professors is in their cabin." />
+      <PageHeader title="Seat & cabin" description="Find your exam seat and when each of your professors is in their cabin." />
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'seats', label: 'Exam seats', icon: Armchair, count: seats.data?.length }, { value: 'cabins', label: 'Professor cabins', icon: DoorOpen }]} />
-      {tab === 'seats' && (seats.isLoading ? <Skeleton className="h-64" /> : !seats.data.length ? <EmptyState icon={Armchair} title="No seat allotted yet" hint="Seating plans appear here once the exam cell publishes them." /> : (
+      {tab === 'seats' && (seats.isError ? <ErrorBox error={seats.error} /> : seats.isLoading ? <Skeleton className="h-64" /> : !seats.data.length ? <EmptyState icon={Armchair} title="No seat allotted yet" hint="Seating plans appear here once the exam cell publishes them." /> : (
         <div className="grid gap-4 lg:grid-cols-2">
           {seats.data.map((s) => (
             <Card key={s.exam_id}>
@@ -50,13 +50,13 @@ export default function SeatCabin() {
           ))}
         </div>
       ))}
-      {tab === 'cabins' && (cabins.isLoading ? <Skeleton className="h-64" /> : !profs.length ? <EmptyState icon={UserRound} title="No faculty assigned to your subjects" /> : (
+      {tab === 'cabins' && (cabins.isError ? <ErrorBox error={cabins.error} /> : cabins.isLoading ? <Skeleton className="h-64" /> : !profs.length ? <EmptyState icon={UserRound} title="No faculty assigned to your subjects" /> : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {profs.map((p) => {
             const hrsToday = p.hours.filter((h) => h.weekday === today);
             return (
               <Card key={p.id}><CardContent className="space-y-3">
-                <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{p.full_name}</p><p className="text-xs text-muted-foreground">{p.designation} · {p.subjects.join(', ')}</p></div>{hrsToday.length > 0 && <Badge tone="success">in today</Badge>}</div>
+                <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{p.full_name}</p><p className="text-xs text-muted-foreground">{p.designation} · {p.subjects.join(', ')}</p></div>{hrsToday.length > 0 && <Badge tone="success">In today</Badge>}</div>
                 <div className="flex items-center gap-2 rounded-md bg-muted/60 px-3 py-2 text-sm"><DoorOpen className="h-4 w-4 text-primary" />{p.cabin ? <span><b>{p.cabin}</b> <span className="text-muted-foreground">· {[p.building, p.floor && `Floor ${p.floor}`].filter(Boolean).join(', ')}</span></span> : <span className="text-muted-foreground">Cabin not assigned</span>}</div>
                 <div className="space-y-1">
                   {p.hours.length === 0 && <p className="text-xs text-muted-foreground">Hours not published yet</p>}

@@ -10,8 +10,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
-import { PageHeader, Progress, Skeleton, Stat, EmptyState } from '@/components/ui/misc';
+import { PageHeader, Progress, Stat, EmptyState } from '@/components/ui/misc';
 import { fmtDate, fmtDateTime, money, newIdempotencyKey } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 let checkoutLoading = null;
 const loadCheckout = () => {
@@ -64,7 +65,7 @@ export default function Fees() {
     },
     onError: (e) => { toast.error(e); if (e.status !== 409) key.current = newIdempotencyKey(); },
   });
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="Fee portal" query={q} />;
   const { summary, invoices } = q.data;
   const valid = inv && +amt > 0 && +amt <= inv.outstanding && Math.round(+amt * 100) === +amt * 100;
 
@@ -76,18 +77,18 @@ export default function Fees() {
         <Stat label="Outstanding" value={money(summary.outstanding)} icon={Wallet} tone={summary.outstanding ? 'warning' : 'success'} /><Stat label="Overdue" value={money(summary.overdue)} icon={CreditCard} tone={summary.overdue ? 'danger' : 'success'} />
       </div>
       {invoices.length === 0 ? <EmptyState icon={Receipt} title="No fees billed yet" /> : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {invoices.map((i) => (
             <Card key={i.id}>
-              <CardContent className="space-y-3">
+              <CardContent className="space-y-4">
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                   <div className="min-w-[160px] flex-1"><p className="font-medium">{i.name}</p><p className="text-xs text-muted-foreground">Due {fmtDate(i.due_date)}</p></div>
                   <div className="w-48"><div className="mb-1 flex justify-between text-xs"><span className="tabular">{money(i.paid_amount)}</span><span className="tabular text-muted-foreground">{money(i.amount)}</span></div><Progress value={(i.paid_amount / i.amount) * 100} tone={i.outstanding === 0 ? 'success' : i.overdue ? 'danger' : 'primary'} /></div>
                   {i.outstanding === 0 ? <Badge tone="success">Paid</Badge> : <><Badge tone={i.overdue ? 'danger' : 'warning'}>{i.overdue ? 'Overdue' : 'Due'} {money(i.outstanding)}</Badge><Button onClick={() => { setInv(i); setAmt(String(i.outstanding)); }}><CreditCard className="h-4 w-4" />Pay</Button></>}
                 </div>
                 {i.payments.length > 0 && (
-                  <ul className="divide-y rounded-md border text-xs">
-                    {i.payments.map((p) => <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5"><span className="font-mono">{p.receiptNo}</span><span className="text-muted-foreground">{fmtDateTime(p.at)} · {p.mode}</span><span className="flex items-center gap-2"><b className="tabular">{money(p.amount)}</b><Badge tone={p.verified ? 'success' : 'neutral'}>{p.verified ? 'verified' : 'awaiting verification'}</Badge></span></li>)}
+                  <ul aria-label="Receipts" className="divide-y rounded-md border text-xs">
+                    {i.payments.map((p) => <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5"><span className="font-mono">{p.receiptNo}</span><span className="text-muted-foreground">{fmtDateTime(p.at)} · {p.mode}</span><span className="flex items-center gap-2"><b className="tabular">{money(p.amount)}</b><Badge tone={p.verified ? 'success' : 'neutral'}>{p.verified ? 'Verified' : 'Awaiting verification'}</Badge></span></li>)}
                   </ul>
                 )}
               </CardContent>

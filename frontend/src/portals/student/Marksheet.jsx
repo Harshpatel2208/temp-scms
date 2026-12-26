@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Award, ClipboardList, FileText, Printer } from 'lucide-react';
+import { Award, BookOpen, ClipboardList, FileText, Gauge, Printer, TrendingUp } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useSite } from '@/context/ThemeContext';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/form';
 import { Tabs } from '@/components/ui/tabs';
-import { PageHeader, Skeleton, EmptyState } from '@/components/ui/misc';
+import { PageHeader, Stat, EmptyState } from '@/components/ui/misc';
 import { fmtDate } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 const monthYear = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '');
 const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10 < 4 ? n % 10 : 0]}`;
@@ -156,18 +157,25 @@ function MidSheet({ data, sem }) {
 export default function Marksheet() {
   const q = useQuery({ queryKey: ['stu', 'transcript'], queryFn: () => api.get('/student/transcript') });
   const [tab, setTab] = useState('statement'); const [semSel, setSemSel] = useState(null);
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="Marksheet" query={q} />;
   const data = q.data; const sems = data.semesters;
   const sem = sems.find((x) => x.semester === Number(semSel)) || sems[sems.length - 1];
   return (
     <>
       <PageHeader title="Marksheet" description="Only released results appear here."
-        actions={sem && <div className="flex gap-2 print:hidden">
-          <Select className="w-44" value={sem.semester} onChange={(e) => setSemSel(e.target.value)} aria-label="Semester">{sems.map((x) => <option key={x.semester} value={x.semester}>Semester {x.semester}</option>)}</Select>
-          <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button></div>} />
+        actions={sem && <Button className="print:hidden" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / save PDF</Button>} />
       {!sem ? <EmptyState icon={Award} title="No results released yet" hint="You'll see your marks here as soon as the college releases them." /> : (
         <>
-          <Tabs className="mb-4 print:hidden" value={tab} onChange={setTab} items={[{ value: 'statement', label: 'Statement of marks / grade', icon: FileText }, { value: 'mid', label: 'Mid-semester result', icon: ClipboardList }]} />
+          <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4 print:hidden">
+            <Stat label={`SPI (SGPA) · semester ${sem.semester}`} value={sem.summary.result === 'AWAITED' ? '—' : f2(sem.summary.spi)} icon={Gauge} />
+            <Stat label="CPI (CGPA)" value={f2(sem.cumulative.cpi)} icon={TrendingUp} />
+            <Stat label="Earned credits" value={sem.cumulative.credits} icon={BookOpen} />
+            <Stat label="Result" value={sem.summary.result} icon={Award} tone={sem.summary.result === 'FAIL' ? 'danger' : sem.summary.result === 'AWAITED' ? 'warning' : 'success'} />
+          </div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+            <Tabs value={tab} onChange={setTab} items={[{ value: 'statement', label: 'Statement of marks / grade', icon: FileText }, { value: 'mid', label: 'Mid-semester result', icon: ClipboardList }]} />
+            <Select className="w-44" value={sem.semester} onChange={(e) => setSemSel(e.target.value)} aria-label="Semester">{sems.map((x) => <option key={x.semester} value={x.semester}>Semester {x.semester}</option>)}</Select>
+          </div>
           {tab === 'statement' ? <Statement data={data} sem={sem} /> : <MidSheet data={data} sem={sem} />}
         </>
       )}

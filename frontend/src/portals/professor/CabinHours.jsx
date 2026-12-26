@@ -6,8 +6,9 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input, Select } from '@/components/ui/form';
-import { PageHeader, Skeleton, EmptyState } from '@/components/ui/misc';
+import { PageHeader, EmptyState } from '@/components/ui/misc';
 import { WEEKDAYS } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 export default function CabinHours() {
   const toast = useToast(); const qc = useQueryClient();
@@ -17,7 +18,7 @@ export default function CabinHours() {
   const save = useMutation({ mutationFn: () => api.put('/professor/cabin/hours', { hours: rows.map((r) => ({ weekday: +r.weekday, start: r.start, end: r.end })) }), onSuccess: () => { toast.success('Cabin hours saved', 'Students can see them immediately.'); qc.invalidateQueries({ queryKey: ['prof', 'cabin'] }); }, onError: (e) => toast.error(e.message, e.details?.map((d) => d.message).join(' · ')) });
   const set = (i, k, v) => setRows((r) => r.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const bad = rows.some((r) => !r.start || !r.end || r.end <= r.start);
-  if (q.isLoading) return <Skeleton className="h-72" />;
+  if (!q.data) return <PageState title="Cabin hours" query={q} />;
   return (
     <>
       <PageHeader title="Cabin hours" description="Tell students when you are available for consultation." actions={<Button onClick={() => save.mutate()} loading={save.isPending} disabled={bad}><Save className="h-4 w-4" />Save hours</Button>} />

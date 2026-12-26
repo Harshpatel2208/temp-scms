@@ -1,0 +1,61 @@
+/** Build a preview report from the same slots that will be published. */
+export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms, lessons, workloadWarnings = [] }) {
+  const scope = new Set(scopeIds);
+  const roomById = new Map(rooms.map(r=>[r.id,r]));
+  const divisionById = new Map(divisions.map(d=>[d.id,d]));
+  const conflicts = { professor:[], classroom:[], laboratory:[], batch:[] };
+  const fixedViolations = [];
+  const capacityWarnings = [];
+  const seenSessions = new Set();
+  const byTime = new Map();
+  const missingTheory = [], missingLabs = [];
+  const lessonFor = (divisionId,subjectId) => lessons.find(x=>x.divisionId===divisionId && x.subjectId===subjectId);
+  const teacherName = (divisionId,subjectId) => lessonFor(divisionId,subjectId)?.professorName || null;
+  for (const q of quotas) {
+    if (q.theory.scheduled < q.theory.required) missingTheory.push({divisionId:q.divisionId,subjectId:q.subjectId,
+      professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
+      missing:q.theory.required-q.theory.scheduled});
+    for (const b of q.labs) if (b.scheduled < b.required)
+      missingLabs.push({divisionId:q.divisionId,subjectId:q.subjectId,batchNumber:b.batchNumber,
+        professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
+        missing:b.required-b.scheduled});
+  }
+  const detail = s => ({divisionId:s.divisionId,subjectId:s.subjectId,professorId:s.professorId,
+    professorName:s.professorName,subjectCode:s.subjectCode,subjectName:s.subjectName,divisionName:s.divisionName,
+    roomId:s.roomId,roomName:s.roomName,batchKey:s.batchKey,sessionType:s.sessionType,weekday:s.weekday,period:s.period});
+  for (let i=0;i<slots.length;i++) {
+    const a=slots[i];
+    if (scope.has(a.divisionId)) {
+      const home=divisionById.get(a.divisionId)?.fixedClassroomId;
+      if (a.sessionType!=='lab' && home && a.roomId!==home) fixedViolations.push(detail(a));
+      if (a.sessionType==='lab' && !seenSessions.has(a.sessionId || i)) {
+        seenSessions.add(a.sessionId || i);
+        const l=lessons.find(x=>x.divisionId===a.divisionId && x.subjectId===a.subjectId);
+        const room=roomById.get(a.roomId);
+        const size=l ? Math.ceil(l.size/(l.kind==='elective' ? l.batchCount || 1 : 3)) : 0;
+        if (room && size>room.capacity) capacityWarnings.push({...detail(a),batchSize:size,capacity:room.capacity});
+      }
+    }
+    const timeKey = `${a.weekday}|${a.period}`;
+    const peers = byTime.get(timeKey) || [];
+    for (const b of peers) {
+      if ((!scope.has(a.divisionId) && !scope.has(b.divisionId)) || a.weekday!==b.weekday || a.period!==b.period) continue;
+      const pair={first:detail(a),second:detail(b)};
+      if (a.professorId && a.professorId===b.professorId) conflicts.professor.push(pair);
+      if (a.roomId && a.roomId===b.roomId) {
+        const category=roomById.get(a.roomId)?.room_type;
+        conflicts[category && category!=='CLASSROOM' ? 'laboratory' : 'classroom'].push(pair);
+      }
+      if (a.divisionId===b.divisionId && (a.sessionType!=='lab' || b.sessionType!=='lab' || a.batchKey===b.batchKey))
+        conflicts.batch.push(pair);
+    }
+    peers.push(a);
+    byTime.set(timeKey,peers);
+  }
+  const hardCount=Object.values(conflicts).reduce((n,x)=>n+x.length,0);
+  return { theory:{complete:!missingTheory.length,missing:missingTheory}, practical:{complete:!missingLabs.length,missing:missingLabs},
+    workload:{valid:!workloadWarnings.length,warnings:workloadWarnings},
+    fixedClassrooms:{valid:!fixedViolations.length,violations:fixedViolations},
+    laboratoryCapacity:{valid:!capacityWarnings.length,warnings:capacityWarnings},
+    conflicts, hardCount, canApply:!hardCount && !fixedViolations.length && !missingTheory.length && !missingLabs.length };
+}

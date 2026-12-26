@@ -29,10 +29,10 @@ try {
     console.log('Schema reset.');
   }
   if (migrate) {
-    for (const m of ['002_timetable.sql', '003_online_fees.sql', '004_payroll.sql', '005_staff_increments.sql', '006_platform.sql', '007_academics.sql', '008_campus.sql', '009_division_teachers.sql', '010_mentors.sql', '011_history.sql', '012_semesters.sql', '013_curriculum.sql', '014_student_details.sql', '015_division_access.sql', '016_division_lock.sql', '017_promotion.sql']) { await client.query(fs.readFileSync(path.join(root, 'database', 'migrations', m), 'utf8')); console.log(`Applied ${m}`); }
+    for (const m of ['002_timetable.sql', '003_online_fees.sql', '004_payroll.sql', '005_staff_increments.sql', '006_platform.sql', '007_academics.sql', '008_campus.sql', '009_division_teachers.sql', '010_mentors.sql', '011_history.sql', '012_semesters.sql', '013_curriculum.sql', '014_student_details.sql', '015_division_access.sql', '016_division_lock.sql', '017_promotion.sql', '018_timetable_hours.sql', '019_practical_scheduling.sql', '020_room_metadata.sql', '021_practical_membership.sql', '022_elective_batches.sql', '023_batch_attendance.sql', '024_timetable_integrity.sql', '025_timetable_hod.sql', '026_parallel_practical_subjects.sql', '027_parallel_practical_batches.sql', '028_timetable_batch_fk.sql']) { await client.query(fs.readFileSync(path.join(root, 'database', 'migrations', m), 'utf8')); console.log(`Applied ${m}`); }
   } else await client.query(fs.readFileSync(file, 'utf8'));
   if (demo) { const { applyFullDemo } = await import('./seed-full-demo.mjs'); await applyFullDemo(client); console.log('Added demo data for semesters 1-8.'); }
-  if (demo || migrate) {
+  if (demo || process.argv.includes('--generate-timetables')) {
     // generate a starter timetable for every class that has divisions + subjects
     const { generateForClass } = await import('../backend/src/services/timetableService.js');
     const { rows: classes } = await client.query('SELECT DISTINCT dv.dept_id, dv.semester FROM divisions dv JOIN subjects s ON s.dept_id=dv.dept_id AND s.semester=dv.semester ORDER BY 1,2');

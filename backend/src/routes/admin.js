@@ -232,15 +232,33 @@ r.get('/students', validate({ query: z.object({ deptId: z.coerce.number().int().
 
 /* ================================= Teachers ================================== */
 // Everything about the teaching staff in one list: who they are, what they teach (per division), whose class teacher they are
+r.patch('/teachers/:id/workload', validate({ params: uuidParam, body: strictObj({ hours: z.number().int().min(0).max(168) }) }), asyncHandler(async (req, res) => {
+  const { rows } = await query('UPDATE professor_profiles SET weekly_workload_hours=$2 WHERE user_id=$1 RETURNING weekly_workload_hours', [req.params.id, req.body.hours]);
+  if (!rows[0]) throw notFound('Professor not found');
+  res.json(rows[0]);
+}));
+
+r.patch('/teachers/:id/hod', validate({ params: uuidParam, body: strictObj({ isHod: z.boolean() }) }), asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `UPDATE professor_profiles pp SET is_hod=$2
+       FROM users u WHERE pp.user_id=$1 AND u.id=pp.user_id AND u.role='professor'
+       RETURNING pp.is_hod AS "isHod", pp.dept_id AS "deptId"`, [req.params.id, req.body.isHod]);
+  if (!rows[0]) throw notFound('Professor not found');
+  await audit(req.user.id, req.body.isHod ? 'professor.hod.enable' : 'professor.hod.disable', 'professor', req.params.id, { deptId: rows[0].deptId });
+  res.json(rows[0]);
+}));
+
 r.get('/teachers', validate({ query: z.object({ deptId: z.coerce.number().int().positive().optional(), q: z.string().trim().max(60).optional(), status: z.enum(['pending', 'active', 'suspended']).optional() }) }), asyncHandler(async (req, res) => {
   const { deptId, q, status } = req.query;
   const { rows } = await query(
-    `SELECT u.id, u.full_name, u.login_id, u.email, u.phone, u.status, d.id AS dept_id, d.code AS dept_code, pp.designation, to_char(pp.joining_date,'YYYY-MM-DD') AS joining_date, c.name AS cabin,
+    `SELECT u.id, u.full_name, u.login_id, u.email, u.phone, u.status, d.id AS dept_id, d.code AS dept_code, pp.is_hod, pp.designation, pp.weekly_workload_hours, to_char(pp.joining_date,'YYYY-MM-DD') AS joining_date, c.name AS cabin,
             COALESCE((SELECT json_agg(json_build_object('subjectId', s.id, 'code', s.code, 'name', s.name, 'class', sd.code || ' S' || s.semester, 'division', dv.name, 'divisionId', dv.id) ORDER BY sd.code, s.semester, s.code, dv.name)
                         FROM subject_teachers st JOIN subjects s ON s.id=st.subject_id JOIN divisions dv ON dv.id=st.division_id JOIN departments sd ON sd.id=s.dept_id WHERE st.professor_id=u.id), '[]') AS teaching,
             COALESCE((SELECT json_agg(json_build_object('id', dv.id, 'label', md.code || ' S' || dv.semester || '-' || dv.name, 'students', (SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id)) ORDER BY md.code, dv.semester, dv.name)
                         FROM divisions dv JOIN departments md ON md.id=dv.dept_id WHERE dv.mentor_id=u.id), '[]') AS class_teacher_of,
-            (SELECT count(*) FROM timetable_slots t WHERE t.professor_id=u.id)::int AS weekly_periods
+            (SELECT count(*) FROM timetable_slots t WHERE t.professor_id=u.id)::int AS weekly_periods,
+            (SELECT (count(*) FILTER (WHERE session_type <> 'lab') + 2 * count(DISTINCT session_id) FILTER (WHERE session_type='lab'))::int
+               FROM timetable_slots t WHERE t.professor_id=u.id) AS assigned_workload_hours
        FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id LEFT JOIN cabins c ON c.id=pp.cabin_id
       WHERE u.role='professor' AND ($1::int IS NULL OR d.id=$1) AND ($3::text IS NULL OR u.status=$3)
         AND ($2::text IS NULL OR lower(u.full_name) LIKE $2 ESCAPE '\\' OR lower(u.login_id) LIKE $2 ESCAPE '\\')
@@ -279,7 +297,7 @@ r.get(
   validate({ query: z.object({ deptId: z.coerce.number().int().positive().optional(), semester: z.coerce.number().int().min(1).max(12).optional() }) }),
   asyncHandler(async (req, res) => {
     const { rows } = await query(
-      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.kind, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
+      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.lecture_hours, s.lab_hours, s.lab_type, s.practical_batch_count, s.kind, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
               COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'division', dv.name, 'professorId', t.professor_id, 'professorName', tu.full_name, 'overridden', a.professor_id IS NOT NULL) ORDER BY dv.name)
                           FROM subject_teachers t JOIN divisions dv ON dv.id=t.division_id JOIN users tu ON tu.id=t.professor_id
                           LEFT JOIN subject_division_professors a ON a.subject_id=t.subject_id AND a.division_id=t.division_id WHERE t.subject_id=s.id), '[]') AS teachers
@@ -298,6 +316,11 @@ const subjectBody = strictObj({
   semester: z.number().int().min(1).max(12),
   credits: z.number().min(0.5).max(12),
   weeklyPeriods: z.number().int().min(0).max(12).default(3),
+  lectureHours: z.number().int().min(1).max(12).optional(),
+  labHours: z.number().int().min(0).max(24).multipleOf(2).optional(),
+  labType: z.enum(['COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB']).nullable().optional(),
+  kind: z.enum(['core','elective']).optional(),
+  practicalBatchCount: z.number().int().min(1).max(3).optional(),
   professorId: z.string().uuid().nullable().optional(),
   syllabusUrl: z.string().trim().max(400).regex(/^https:\/\//, 'Must be an https:// link').nullable().optional(),
 });
@@ -309,15 +332,22 @@ async function assertProfessor(id) {
 r.post('/subjects', validate({ body: subjectBody }), asyncHandler(async (req, res) => {
   const b = req.body;
   await assertProfessor(b.professorId);
-  const { rows } = await query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.weeklyPeriods, b.syllabusUrl ?? null]);
+  const { rows } = await query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url,lecture_hours,lab_hours,lab_type,kind,practical_batch_count) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.lectureHours ?? b.weeklyPeriods, b.syllabusUrl ?? null, b.lectureHours ?? Math.max(1,b.weeklyPeriods), b.labHours ?? 0, b.labType ?? null, b.kind ?? 'core', b.practicalBatchCount ?? (b.kind === 'elective' ? 1 : 3)]);
   res.status(201).json(rows[0]);
 }));
 r.put('/subjects/:id', validate({ params: idParam, body: subjectBody }), asyncHandler(async (req, res) => {
   const b = req.body;
   await assertProfessor(b.professorId);
   const rows = await withTransaction(async (c) => {
-    const prev = await c.query('SELECT professor_id FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
-    const out = await c.query('UPDATE subjects SET dept_id=$2,code=$3,name=$4,semester=$5,credits=$6,professor_id=$7,weekly_periods=$8,syllabus_url=COALESCE($9, syllabus_url) WHERE id=$1 RETURNING *', [req.params.id, b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.weeklyPeriods, b.syllabusUrl ?? null]);
+    const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!prev.rows[0]) throw notFound();
+    const lectureHours = b.lectureHours ?? Math.max(1, b.weeklyPeriods ?? prev.rows[0].lecture_hours);
+    const labHours = b.labHours ?? prev.rows[0].lab_hours;
+    if (labHours === 0) {
+      const practicals = await c.query("SELECT 1 FROM timetable_slots WHERE subject_id=$1 AND session_type='lab' LIMIT 1", [req.params.id]);
+      if (practicals.rowCount) throw conflict('Remove this subject’s scheduled practical sessions before setting weekly lab hours to 0', 'SUBJECT_HAS_LAB_SESSIONS');
+    }
+    const out = await c.query('UPDATE subjects SET dept_id=$2,code=$3,name=$4,semester=$5,credits=$6,professor_id=$7,weekly_periods=$8,syllabus_url=COALESCE($9, syllabus_url),lecture_hours=$10,lab_hours=$11,lab_type=$12,kind=COALESCE($13,kind),practical_batch_count=COALESCE($14,practical_batch_count) WHERE id=$1 RETURNING *', [req.params.id, b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, lectureHours, b.syllabusUrl ?? null, lectureHours, labHours, b.labType ?? null, b.kind ?? null, b.practicalBatchCount ?? null]);
     // a new default teacher invalidates timetable slots of the divisions that follow the default (they were booked against the old teacher)
     if (prev.rows[0] && prev.rows[0].professor_id !== (b.professorId ?? null)) {
       await c.query('DELETE FROM timetable_slots t WHERE t.subject_id=$1 AND NOT EXISTS (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=t.subject_id AND a.division_id=t.division_id)', [req.params.id]);

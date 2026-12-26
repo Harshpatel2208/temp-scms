@@ -49,6 +49,19 @@ describe('permanent divisions: carried forward, changeable only for detained stu
     assert.equal((await put([unassigned], cse3[0].id)).status, 409); // placed once, now fixed
     assert.equal((await pool.query('SELECT division_id FROM student_profiles WHERE user_id=$1', [unassigned])).rows[0].division_id, cse3[1].id);
   });
+  test('a wrong division can be corrected by the admin with a reason, and the change is audited', async () => {
+    const fix = (token, ids, divisionId, reason) => api('PUT', '/api/timetable/students/division', { token, body: { studentIds: ids, divisionId, ...(reason && { reason }) } });
+    assert.equal((await fix(prof.token, [moved], cse3[1].id, 'wrong division')).status, 403);
+    assert.equal((await fix(admin.token, [moved], cse3[1].id, 'x')).status, 400); // a reason is required
+    const ok = await fix(admin.token, [moved], cse3[1].id, 'Put in the wrong division at admission');
+    assert.equal(ok.status, 200); assert.equal(ok.body.moved, 1);
+    assert.equal((await pool.query('SELECT division_id FROM student_profiles WHERE user_id=$1', [moved])).rows[0].division_id, cse3[1].id);
+    const log = (await pool.query("SELECT meta FROM audit_log WHERE action='division.correct' ORDER BY id DESC LIMIT 1")).rows[0];
+    assert.equal(log.meta.reason, 'Put in the wrong division at admission'); assert.deepEqual(log.meta.from, [cse3[0].id]);
+    const other = (await pool.query("SELECT sp.user_id FROM student_profiles sp JOIN departments d ON d.id=sp.dept_id WHERE d.code<>'CSE' LIMIT 1")).rows[0].user_id;
+    assert.equal((await fix(admin.token, [other], cse3[1].id, 'wrong class')).status, 400); // only within the student's own class
+    assert.equal((await fix(admin.token, [moved], cse3[0].id, 'Moved back after checking')).status, 200); // put back so later tests see the original layout
+  });
   test('re-splitting everyone no longer exists; auto-split only places students who have no division', async () => {
     assert.equal((await api('POST', '/api/timetable/divisions/bulk', { token: admin.token, body: { deptId: 1, semesters: [3], names: ['A', 'B'], distribute: 'all' } })).status, 400);
     const snap = async () => JSON.stringify((await pool.query('SELECT user_id, division_id FROM student_profiles ORDER BY user_id')).rows);

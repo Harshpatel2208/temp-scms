@@ -6,12 +6,13 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Select, Field } from '@/components/ui/form';
-import { PageHeader, EmptyState, Skeleton } from '@/components/ui/misc';
+import { EmptyState, ErrorBox, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { ImportPanel } from '@/portals/admin/BulkExcelImport';
 import { fmtDate } from '@/lib/utils';
 import { StudentInfoDialog } from '@/components/StudentInfoDialog';
+import { PageState, StickyHeader } from '@/components/PageState';
 
 export default function MarksEntry() {
   const toast = useToast(); const qc = useQueryClient();
@@ -38,20 +39,21 @@ export default function MarksEntry() {
   const entered = Object.values(vals).filter((v) => v !== '').length;
   const onEnter = (e) => { if (e.key === 'Enter') { e.preventDefault(); const inputs = [...document.querySelectorAll('[data-mark]')]; inputs[inputs.indexOf(e.target) + 1]?.focus(); } };
 
+  if (!exams.data) return <PageState title="Marks entry" query={exams} />;
   return (
     <>
-      <PageHeader title="Marks entry" description="Type scores row by row (Enter moves down) or upload an Excel sheet. You see only the divisions you teach." />
+      <StickyHeader title="Marks entry" description="Type scores row by row (Enter moves down) or upload an Excel sheet. You see only the divisions you teach."
+        actions={tab === 'manual' && !!examId && <Button loading={save.isPending} disabled={!dirty || anyInvalid} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save marks</Button>} />
       <Card className="mb-4"><CardContent className="grid gap-3 sm:grid-cols-[2fr_auto] sm:items-end">
         <Field label="Exam"><Select value={examId} onChange={(e) => setExamId(e.target.value)}>{(exams.data || []).map((x) => <option key={x.id} value={x.id}>{x.code} · {x.subject_name} — {x.name} ({fmtDate(x.exam_date)})</option>)}</Select></Field>
         <Tabs value={tab} onChange={setTab} items={[{ value: 'manual', label: 'Manual', icon: PenLine }, { value: 'excel', label: 'Excel upload', icon: FileSpreadsheet }]} />
       </CardContent></Card>
       {!examId ? <EmptyState title="No exams for your subjects yet" hint="Ask the administrator to schedule an exam." /> : tab === 'excel' ? (
         <ImportPanel kind="marks" title="Upload marks sheet" description={`Template columns: enrollment_no, marks (max ${max ?? '…'})`} icon={FileSpreadsheet} query={{ examId }} onDone={() => qc.invalidateQueries({ queryKey: ['prof', 'marks', examId] })} />
-      ) : sheet.isLoading ? <Skeleton className="h-96" /> : (
+      ) : sheet.isError ? <ErrorBox error={sheet.error} /> : !sheet.data ? <Skeleton className="h-96" /> : (
         <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
-            <div className="flex items-center gap-2 text-xs"><Badge tone="primary">Max {max}</Badge><Badge tone={entered === sheet.data.rows.length ? 'success' : 'warning'}>{entered}/{sheet.data.rows.length} entered</Badge>{sheet.data.exam.published && <Badge tone="accent">results published</Badge>}</div>
-            <Button loading={save.isPending} disabled={!dirty || anyInvalid} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save marks</Button>
+          <div className="flex flex-wrap items-center gap-2 border-b p-3">
+            <div className="flex items-center gap-2 text-xs"><Badge tone="primary">Max {max}</Badge><Badge tone={entered === sheet.data.rows.length ? 'success' : 'warning'}>{entered}/{sheet.data.rows.length} entered</Badge>{sheet.data.exam.published && <Badge tone="accent">Results published</Badge>}</div>
           </div>
           <div className="max-h-[65vh] overflow-y-auto scroll-thin">
             <table className="w-full text-sm">

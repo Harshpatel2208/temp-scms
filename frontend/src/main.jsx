@@ -6,6 +6,7 @@ import App from './App';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './components/ui/toast';
+import { RootErrorBoundary } from './components/RootErrorBoundary';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -20,6 +21,7 @@ const queryClient = new QueryClient({
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
+    <RootErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <ToastProvider>
@@ -31,5 +33,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         </ToastProvider>
       </ThemeProvider>
     </QueryClientProvider>
+    </RootErrorBoundary>
   </React.StrictMode>,
 );

@@ -1,6 +1,10 @@
 // DB orchestration for the timetable module. Every function takes a pg client/pool (`c`) so it can run
 // inside a transaction (generation under an advisory lock) or from scripts (db-init seeding).
 import { z } from 'zod';
+import { generatePracticalTimetable, quotaReport } from '../lib/practicalTimetable.js';
+import { timetableValidation } from '../lib/timetableValidation.js';
+import { weeklyWorkload } from '../lib/timetableHours.js';
+import { evaluateWorkload } from './workloadService.js';
 import { HttpError, badRequest, forbidden, notFound, conflict } from '../utils.js';
 import {
   DEFAULT_CONFIG, buildPeriods, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, suggestMoves,
@@ -37,10 +41,14 @@ export async function saveConfig(c, cfg, userId) {
 }
 
 /* ----------------------------- permissions -------------------------------- */
-/** Admin: always. Professor: only with an admin-granted permission covering the department. */
+/** Admin: always. HOD: own department. Other professors: explicitly granted scope. */
 export async function canManage(c, user, deptId) {
   if (user.role === 'admin') return true;
   if (user.role !== 'professor') return false;
+  const profile = await c.query('SELECT dept_id, is_hod FROM professor_profiles WHERE user_id=$1', [user.id]);
+  const faculty = profile.rows[0];
+  if (!faculty) return false;
+  if (faculty.is_hod && Number(faculty.dept_id) === Number(deptId)) return true;
   const { rowCount } = await c.query(
     'SELECT 1 FROM timetable_permissions WHERE professor_id=$1 AND (dept_id IS NULL OR dept_id=$2)', [user.id, deptId ?? -1]);
   return rowCount > 0;
@@ -52,26 +60,29 @@ export async function assertCanManage(c, user, deptId) {
 export async function managedDepts(c, user) {
   if (user.role === 'admin') return 'all';
   if (user.role !== 'professor') return [];
+  const profile = await c.query('SELECT dept_id, is_hod FROM professor_profiles WHERE user_id=$1', [user.id]);
   const { rows } = await c.query('SELECT dept_id FROM timetable_permissions WHERE professor_id=$1', [user.id]);
   if (rows.some((r) => r.dept_id === null)) return 'all';
-  return rows.map((r) => r.dept_id);
+  const depts = new Set(rows.map((r) => Number(r.dept_id)));
+  if (profile.rows[0]?.is_hod) depts.add(Number(profile.rows[0].dept_id));
+  return [...depts];
 }
 
 /* ------------------------------- loaders ---------------------------------- */
 const SLOT_SELECT = `
   SELECT t.id, t.division_id AS "divisionId", t.weekday, t.period, t.subject_id AS "subjectId", t.professor_id AS "professorId",
-         t.room_id AS "roomId", t.locked, s.code AS "subjectCode", s.name AS "subjectName", s.credits,
-         u.full_name AS "professorName", r.name AS "roomName", dv.name AS "divisionName", dv.semester, dp.code AS "deptCode", dv.dept_id AS "deptId"
+         t.room_id AS "roomId", t.session_type AS "sessionType", t.batch_key AS "batchKey", t.batch_id AS "batchId", t.session_id AS "sessionId", t.locked, s.kind AS "subjectKind", s.code AS "subjectCode", s.name AS "subjectName", s.credits,
+         u.full_name AS "professorName", r.name AS "roomName", fr.name AS "fixedClassroomName", dv.name AS "divisionName", dv.semester, dp.code AS "deptCode", dv.dept_id AS "deptId"
     FROM timetable_slots t
     JOIN subjects s ON s.id=t.subject_id JOIN users u ON u.id=t.professor_id
     JOIN divisions dv ON dv.id=t.division_id JOIN departments dp ON dp.id=dv.dept_id
-    LEFT JOIN rooms r ON r.id=t.room_id`;
+    LEFT JOIN rooms r ON r.id=t.room_id LEFT JOIN rooms fr ON fr.id=dv.fixed_classroom_id`;
 
 export async function listSlots(c, where = 'TRUE', params = []) {
   const { rows } = await c.query(`${SLOT_SELECT} WHERE ${where} ORDER BY t.weekday, t.period`, params);
   return rows;
 }
-const loadRooms = async (c) => (await c.query('SELECT id, name, capacity FROM rooms ORDER BY name')).rows;
+const loadRooms = async (c) => (await c.query('SELECT r.id, r.name, r.capacity, r.room_type, ARRAY(SELECT subject_id FROM lab_subjects ls WHERE ls.room_id=r.id) AS "subjectIds" FROM rooms r WHERE r.is_available ORDER BY r.name')).rows;
 async function loadAvailability(c, professorIds = null) {
   const { rows } = await c.query(
     `SELECT professor_id AS "professorId", weekday, to_char(start_time,'HH24:MI') AS start, to_char(end_time,'HH24:MI') AS "end"
@@ -86,11 +97,11 @@ export async function getAvailabilityRows(c, professorId) {
 
 async function loadClass(c, deptId, semester) {
   const divs = await
-    c.query(`SELECT dv.id, dv.name, dv.dept_id AS "deptId", dv.semester, dp.code AS "deptCode", dv.mentor_id AS "mentorId", (SELECT full_name FROM users WHERE id=dv.mentor_id) AS "mentorName",
+    c.query(`SELECT dv.id, dv.name, dv.fixed_classroom_id AS "fixedClassroomId", dv.dept_id AS "deptId", dv.semester, dp.code AS "deptCode", dv.mentor_id AS "mentorId", (SELECT full_name FROM users WHERE id=dv.mentor_id) AS "mentorName",
                     (SELECT count(*) FROM student_profiles sp JOIN users u ON u.id=sp.user_id WHERE sp.division_id=dv.id AND u.status='active')::int AS size
                FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id WHERE dv.dept_id=$1 AND dv.semester=$2 ORDER BY dv.name`, [deptId, semester]);
   const subs = await
-    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.professor_id AS "professorId", u.full_name AS "professorName"
+    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
                FROM subjects s LEFT JOIN users u ON u.id=s.professor_id WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
   const asg = await c.query('SELECT a.subject_id, a.division_id, a.professor_id, u.full_name FROM subject_division_professors a JOIN users u ON u.id=a.professor_id JOIN subjects s ON s.id=a.subject_id WHERE s.dept_id=$1 AND s.semester=$2', [deptId, semester]);
   const over = new Map(asg.rows.map((x) => [`${x.subject_id}|${x.division_id}`, { professorId: x.professor_id, professorName: x.full_name }]));
@@ -113,7 +124,7 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false }) {
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
   const { divisions: all, subjects, teacherOf } = await loadClass(c, deptId, semester);
@@ -127,7 +138,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const rooms = await loadRooms(c);
   const fixedRes = await
     c.query(
-      `SELECT division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", locked
+      `SELECT division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", batch_key AS "batchKey", batch_id AS "batchId", session_id AS "sessionId", locked
          FROM timetable_slots WHERE division_id <> ALL($1::int[]) OR ($2::boolean AND locked)`, [scopeIds, keepLocked]);
   const fixed = fixedRes.rows;
   const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
@@ -136,36 +147,84 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const unplannable = [];
   for (const d of divisions) {
     for (const s of subjects) {
+      // Subjects retained for historical transcripts/elective catalogues can
+      // have no current weekly load. They must not create a phantom lecture.
+      if (s.weekly <= 0) continue;
       const teacher = teacherOf(s, d.id);
-      if (!teacher) { if (s.weekly > 0) unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.weekly, reason: `No professor assigned to this subject for division ${d.name}` }); continue; }
+      if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no assigned professor, so its theory and practical sessions cannot be generated` }); continue; }
       const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
-      lessons.push({ divisionId: d.id, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.weekly - have), credits: Number(s.credits) });
+      const size = s.kind === 'elective' ? (await c.query("SELECT count(*)::int n FROM registrations WHERE subject_id=$1 AND status='registered'", [s.id])).rows[0].n : d.size;
+      const theoryHave = lockedHere.filter(x => x.divisionId === d.id && x.subjectId === s.id && x.sessionType !== 'lab').length;
+      lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, batchCount: s.batchCount, size, credits: Number(s.credits) });
     }
   }
-  const result = generateTimetable({ divisions, lessons, config: cfg, availability, fixed, rooms, seed });
-  const unplaced = [...unplannable, ...result.unplaced.map((u) => ({ ...u, reason: 'No free period where the division, the professor and a room are all available' }))];
+  const result = generatePracticalTimetable({ divisions, lessons, config: cfg, availability, fixed, rooms, seed });
+  const electiveIds=subjects.filter(s=>s.kind==='elective' && s.labHours>0).map(s=>s.id);
+  const practicalRows=(await c.query(`SELECT b.id,b.division_id AS "divisionId",b.subject_id AS "subjectId",b.batch_number AS "batchNumber",d.semester,d.name AS "divisionName"
+      FROM practical_batches b LEFT JOIN divisions d ON d.id=b.division_id
+      WHERE b.division_id=ANY($1::int[]) OR (b.division_id IS NULL AND b.subject_id=ANY($2::int[]))`,[scopeIds,electiveIds])).rows;
+  const batchIds=new Map();
+  for(const b of practicalRows){
+    const key=b.divisionId!=null ? `${b.divisionId}|${b.semester}${b.divisionName}${b.batchNumber}` : `E${b.subjectId}|E${b.subjectId}-${b.batchNumber}`;
+    batchIds.set(key,b.id);
+  }
+  result.slots=result.slots.map(x=>{
+    if(x.sessionType!=='lab') return {...x,batchId:null};
+    const key=x.batchKey.startsWith('E') ? `E${x.subjectId}|${x.batchKey}` : `${x.divisionId}|${x.batchKey}`;
+    const batchId=batchIds.get(key);
+    if(!batchId) throw conflict(`Configured practical batch ${x.batchKey} is missing for subject ${x.subjectId}; refresh practical batches before generating`, 'BATCH_NOT_CONFIGURED');
+    return {...x,batchId};
+  });
+  const quotas = quotaReport(lessons.map(l => ({...l, count: l.count + lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab').length})), [...lockedHere, ...result.slots]);
+  for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,theory:{required:u.missing,scheduled:0},
+    labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
+  const warnings = await evaluateWorkload(c, { slots: [...fixed, ...result.slots],
+    affected: [...lockedHere, ...result.slots], config: cfg });
+  const subjectById = new Map(subjects.map(s=>[s.id,s]));
+  const divisionById = new Map(divisions.map(d=>[d.id,d]));
+  const professorById = new Map(lessons.map(l=>[l.professorId,teacherOf(subjectById.get(l.subjectId),l.divisionId)?.professorName]));
+  const reportSlots = [...fixed,...result.slots].map(x=>({
+    ...x, subjectCode:subjectById.get(x.subjectId)?.code, subjectName:subjectById.get(x.subjectId)?.name,
+    divisionName:divisionById.get(x.divisionId)?.name, professorName:professorById.get(x.professorId),
+    roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
+  }));
+  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings});
+  if (commit && (!report.canApply || result.unplaced.length || unplannable.length))
+    throw new HttpError(409, 'Resolve mandatory requirements and hard conflicts before applying', {code:'TIMETABLE_INVALID',details:report});
+  if (commit && (warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
+    throw new HttpError(409, 'Confirm timetable warnings before applying', { code: 'TIMETABLE_WARNINGS', details:report });
+  const unplaced = [
+    ...unplannable.flatMap(u=>[
+      ...(u.missing>0?[{...u,type:'theory',missing:u.missing}]:[]),
+      ...(u.labHours>0?Array.from({length:u.batchCount},(_,i)=>({divisionId:u.divisionId,subjectId:u.subjectId,batchKey:`Batch ${i+1}`,type:'lab',missing:u.labHours,reason:u.reason})):[]),
+    ]),
+    ...result.unplaced.map((u) => ({ ...u, type:u.batchKey?'lab':'theory', professorName:professorById.get(u.professorId),
+      divisionName:divisionById.get(u.divisionId)?.name, subjectCode:subjectById.get(u.subjectId)?.code }))
+  ];
 
   if (commit) {
     await c.query(`DELETE FROM timetable_slots WHERE division_id = ANY($1::int[]) AND ${keepLocked ? 'NOT locked' : 'TRUE'}`, [scopeIds]);
     if (result.slots.length) {
       try {
         await c.query(
-          `INSERT INTO timetable_slots (division_id, weekday, period, subject_id, professor_id, room_id, updated_by)
-           SELECT d, w, p, s, pr, rm, $7 FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::uuid[], $6::int[]) AS t(d, w, p, s, pr, rm)`,
-          [result.slots.map((x) => x.divisionId), result.slots.map((x) => x.weekday), result.slots.map((x) => x.period), result.slots.map((x) => x.subjectId), result.slots.map((x) => x.professorId), result.slots.map((x) => x.roomId), userId]);
+          `INSERT INTO timetable_slots (division_id, weekday, period, subject_id, professor_id, room_id, updated_by, session_type, batch_key, session_id, batch_id)
+           SELECT d, w, p, s, pr, rm, $7, typ, bk, sid, bid FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::uuid[], $6::int[], $8::text[], $9::text[], $10::uuid[], $11::int[]) AS t(d, w, p, s, pr, rm, typ, bk, sid, bid)`,
+          [result.slots.map((x) => x.divisionId), result.slots.map((x) => x.weekday), result.slots.map((x) => x.period), result.slots.map((x) => x.subjectId), result.slots.map((x) => x.professorId), result.slots.map((x) => x.roomId), userId, result.slots.map(x=>x.sessionType), result.slots.map(x=>x.batchKey ?? null), result.slots.map(x=>x.sessionId ?? null),result.slots.map(x=>x.batchId ?? null)]);
       } catch (e) { throw mapSlotError(e); }
     }
   }
   const maps = makeMaps(divisions, subjects);
   const teacherName = new Map(divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]));
-  const preview = result.slots.map((x) => ({
+  const preview = [...lockedHere, ...result.slots].map((x) => ({
     ...x, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
-    professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: false,
+    professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
   }));
-  return { committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
+  return { quotas, report, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
 }
 
 export function mapSlotError(e) {
+  if (e.constraint === 'slots_batch_identity' || e.constraint === 'slots_batch_id_shape') return conflict('That practical batch does not match the selected division or subject', 'BATCH_NOT_CONFIGURED');
+  if (e.code === '23505' && e.constraint === 'slots_batch_overlap') return conflict('That practical batch is already scheduled at this time', 'BATCH_BUSY');
   if (e.code === '23505') {
     if (e.constraint === 'slots_professor_uq') return conflict('That professor is already teaching another class in that period', 'PROFESSOR_BUSY');
     if (e.constraint === 'slots_room_uq') return conflict('That room is already in use in that period', 'ROOM_BUSY');
@@ -176,39 +235,45 @@ export function mapSlotError(e) {
 
 /* ------------------------------ manual edits ------------------------------ */
 export async function loadAllSlotsForValidation(c) {
-  const { rows } = await c.query('SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId" FROM timetable_slots');
+  const { rows } = await c.query('SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", session_id AS "sessionId", batch_key AS "batchKey", batch_id AS "batchId" FROM timetable_slots');
   return rows;
 }
 
 export async function placeSlot(c, { divisionId, weekday, period, subjectId, roomId = null, locked = false, force = false, userId, slotId = null }) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
-  const { rows: dv } = await c.query('SELECT id, dept_id, semester FROM divisions WHERE id=$1', [divisionId]);
+  const { rows: dv } = await c.query('SELECT id, dept_id, semester, fixed_classroom_id FROM divisions WHERE id=$1', [divisionId]);
   if (!dv[0]) throw notFound('Division not found');
+  const assignedRoomId = roomId ?? dv[0].fixed_classroom_id ?? null;
   const { rows: sj } = await c.query(
     `SELECT s.id, s.dept_id, s.semester, COALESCE(a.professor_id, s.professor_id) AS professor_id FROM subjects s
        LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=$2 WHERE s.id=$1`, [subjectId, divisionId]);
   if (!sj[0] || sj[0].dept_id !== dv[0].dept_id || sj[0].semester !== dv[0].semester) throw badRequest('That subject does not belong to this division’s class');
   if (!sj[0].professor_id) throw badRequest('Assign a professor to this subject for this division first (Subjects & Teachers)');
   const cfg = await getConfig(c);
-  const candidate = { divisionId, weekday, period, subjectId, professorId: sj[0].professor_id, roomId };
+  const candidate = { divisionId, weekday, period, subjectId, professorId: sj[0].professor_id, roomId: assignedRoomId, sessionType:'theory' };
+  const allSlots = await loadAllSlotsForValidation(c);
   const problems = validatePlacement({
-    slots: await loadAllSlotsForValidation(c), candidate, config: cfg, availability: await loadAvailability(c, [sj[0].professor_id]), ignoreSlotId: slotId,
+    slots: allSlots, candidate, config: cfg, availability: await loadAvailability(c, [sj[0].professor_id]), ignoreSlotId: slotId,
   });
   const hard = problems.filter((p) => !p.soft);
   if (hard.length) throw new HttpError(409, hard[0].message, { code: hard[0].code, details: hard });
   const soft = problems.filter((p) => p.soft);
+  const proposed = [...allSlots.filter(s=>s.id!==slotId), candidate];
+  const warnings = await evaluateWorkload(c, {slots:proposed, affected:[candidate], config:cfg});
+  if (warnings.length && !force) throw new HttpError(409, 'Weekly workload exceeds the professor limit' +
+    (soft.length ? ' and the professor is outside their availability' : ''), {code:'WORKLOAD_WARNING',details:warnings});
   if (soft.length && !force) throw new HttpError(409, soft[0].message + ' — confirm to override', { code: soft[0].code, details: soft });
   try {
     if (slotId) {
       const { rowCount } = await c.query(
         `UPDATE timetable_slots SET division_id=$2, weekday=$3, period=$4, subject_id=$5, professor_id=$6, room_id=$7, locked=$8, updated_by=$9, updated_at=now() WHERE id=$1`,
-        [slotId, divisionId, weekday, period, subjectId, sj[0].professor_id, roomId, locked, userId]);
+        [slotId, divisionId, weekday, period, subjectId, sj[0].professor_id, assignedRoomId, locked, userId]);
       if (!rowCount) throw notFound('Slot not found');
       return { id: slotId };
     }
     const { rows: ins } = await c.query(
       `INSERT INTO timetable_slots (division_id, weekday, period, subject_id, professor_id, room_id, locked, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [divisionId, weekday, period, subjectId, sj[0].professor_id, roomId, locked, userId]);
+      [divisionId, weekday, period, subjectId, sj[0].professor_id, assignedRoomId, locked, userId]);
     return { id: ins[0].id };
   } catch (e) { throw mapSlotError(e); }
 }
@@ -325,13 +390,14 @@ export async function getAssignments(c, deptId, semester) {
     divisions: divisions.map((d) => ({ id: d.id, name: d.name, students: d.size, mentorId: d.mentorId ?? null, mentorName: d.mentorName ?? null })),
     subjects: subjects.map((s) => ({
       id: s.id, code: s.code, name: s.name, credits: Number(s.credits), weekly: s.weekly,
+      lectureHours: s.lectureHours, labHours: s.labHours, labType: s.labType,
       teachers: divisions.map((d) => { const t = teacherOf(s, d.id); return { divisionId: d.id, professorId: t?.professorId ?? null, professorName: t?.professorName ?? null, overridden: over.has(`${s.id}|${d.id}`) }; }),
     })),
   };
 }
 export async function listProfessors(c, deptId) {
   const { rows } = await c.query(
-    `SELECT u.id, u.full_name AS name, d.code AS "deptCode", (pp.dept_id = $1) AS "sameDept" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id
+    `SELECT u.id, u.full_name AS name, d.code AS "deptCode", pp.weekly_workload_hours AS "weeklyWorkloadHours", (pp.dept_id = $1) AS "sameDept" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id
       WHERE u.status='active' ORDER BY (pp.dept_id = $1) DESC, d.code, u.full_name`, [deptId]);
   return rows;
 }
@@ -411,17 +477,34 @@ export async function bulkDivisions(c, { deptId, semesters, names, distribute = 
 /* --------------------------- personal timetables --------------------------- */
 export async function studentTimetable(c, studentId) {
   const { rows } = await c.query(
-    `SELECT sp.division_id, dv.name, dp.code AS dept, sp.semester FROM student_profiles sp
-       LEFT JOIN divisions dv ON dv.id=sp.division_id LEFT JOIN departments dp ON dp.id=sp.dept_id WHERE sp.user_id=$1`, [studentId]);
+    `SELECT sp.division_id, dv.name, dp.code AS dept, sp.semester, fr.name AS fixed_classroom FROM student_profiles sp
+       LEFT JOIN divisions dv ON dv.id=sp.division_id LEFT JOIN rooms fr ON fr.id=dv.fixed_classroom_id LEFT JOIN departments dp ON dp.id=sp.dept_id WHERE sp.user_id=$1`, [studentId]);
   const me = rows[0];
   const cfg = await getConfig(c);
   const base = { config: cfg, periods: buildPeriods(cfg) };
   if (!me?.division_id) return { ...base, division: null, slots: [] };
   const slots = await listSlots(c, 't.division_id=$1', [me.division_id]);
-  return { ...base, division: { id: me.division_id, name: me.name, label: `${me.dept} S${me.semester}-${me.name}` }, slots };
+  const memberships = (await c.query(`SELECT b.subject_id,b.batch_number FROM practical_batch_students m
+    JOIN practical_batches b ON b.id=m.batch_id WHERE m.student_id=$1 AND (b.division_id=$2 OR b.division_id IS NULL)`, [studentId,me.division_id])).rows;
+  const registered = new Set((await c.query("SELECT subject_id FROM registrations WHERE student_id=$1 AND status='registered'", [studentId])).rows.map(r=>r.subject_id));
+  const visible = slots.filter(s=>s.subjectKind !== 'elective' || registered.has(s.subjectId)).map(s=>({
+    ...s, isMyBatch: s.sessionType === 'lab' && memberships.some(b=>
+      (b.subject_id === s.subjectId || (b.subject_id == null && s.subjectKind === 'core')) && s.batchKey?.endsWith(String(b.batch_number)))
+  }));
+  return { ...base, division: { id: me.division_id, name: me.name, fixedClassroomName: me.fixed_classroom, label: `${me.dept} S${me.semester}-${me.name}` }, slots: visible };
 }
 export async function professorTimetable(c, professorId) {
   const cfg = await getConfig(c);
   const slots = await listSlots(c, 't.professor_id=$1', [professorId]);
-  return { config: cfg, periods: buildPeriods(cfg), slots };
+  const { rows } = await c.query('SELECT weekly_workload_hours FROM professor_profiles WHERE user_id=$1', [professorId]);
+  const fixedClassrooms = (await c.query(`SELECT DISTINCT dv.id, dv.name, dv.semester, dp.code AS "deptCode", fr.name AS "roomName"
+    FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id LEFT JOIN rooms fr ON fr.id=dv.fixed_classroom_id
+    WHERE dv.mentor_id=$1 OR EXISTS (
+      SELECT 1 FROM subjects s WHERE s.dept_id=dv.dept_id AND s.semester=dv.semester AND (
+      EXISTS (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=s.id AND a.division_id=dv.id AND a.professor_id=$1)
+      OR (s.professor_id=$1 AND NOT EXISTS (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=s.id AND a.division_id=dv.id))
+      )
+    ) ORDER BY dp.code,dv.semester,dv.name`, [professorId])).rows;
+  return { config: cfg, periods: buildPeriods(cfg), slots, fixedClassrooms,
+    workload: weeklyWorkload(slots, professorId, rows[0]?.weekly_workload_hours ?? 18) };
 }

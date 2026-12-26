@@ -62,7 +62,7 @@ function Terms() {
         <ul className="divide-y">{list.data.map((t) => (
           <li key={t.id} className="space-y-2 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><p className="flex items-center gap-2 font-medium">{t.name} {t.status === 'started' ? <Badge tone="success"><CheckCircle2 className="h-3 w-3" />started</Badge> : <Badge tone={t.start_date <= today && t.auto_start ? 'warning' : 'primary'}>{t.start_date <= today && t.auto_start ? 'due — starting soon' : 'scheduled'}</Badge>}</p>
+              <div><p className="flex items-center gap-2 font-medium">{t.name} {t.status === 'started' ? <Badge tone="success"><CheckCircle2 className="h-3 w-3" />Started</Badge> : <Badge tone={t.start_date <= today && t.auto_start ? 'warning' : 'primary'}>{t.start_date <= today && t.auto_start ? 'Due — starting soon' : 'Scheduled'}</Badge>}</p>
                 <p className="text-xs text-muted-foreground">Starts {fmtDate(t.start_date)} · {t.auto_start ? 'automatic' : 'manual'} · {t.promote_students ? `promotes students (max semester ${t.max_semester})` : 'no promotion'}</p></div>
               {t.status === 'scheduled' && <div className="flex gap-2"><Button size="sm" variant="outline" loading={showPreview.isPending && showPreview.variables === t.id} onClick={() => showPreview.mutate(t.id)}><Eye className="h-3.5 w-3.5" />Preview & start now</Button><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => confirm(`Delete ${t.name}?`) && rm.mutate(t.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button></div>}
             </div>

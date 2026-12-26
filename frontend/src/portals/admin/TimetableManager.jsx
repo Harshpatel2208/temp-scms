@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, Info, Lightbulb, Lock, LockOpen, Plus, Shuffle, Sparkles, Trash2, Users, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Check, Info, Lightbulb, Lock, LockOpen, Plus, ShieldCheck, Shuffle, Sparkles, Trash2, Users, Wand2, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
@@ -11,8 +11,37 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
+import { BlockEditor } from '@/components/BlockEditor';
+import { FixedClassroomPicker } from '@/components/FixedClassroomPicker';
+import { ValidationReport } from '@/components/ValidationReport';
 import { TeachingAssignments } from './TeachingAssignments';
 import { cn, WEEKDAYS } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
+
+function DelegatedPermissions({ deptId, deptCode }) {
+  const toast = useToast(); const qc = useQueryClient();
+  const [professorId, setProfessorId] = useState('');
+  const list = useQuery({ queryKey: ['tt', 'permissions', deptId], queryFn: () => api.get('/timetable/permissions') });
+  const candidates = useQuery({ queryKey: ['tt', 'permission-candidates', deptId], queryFn: () => api.get('/timetable/permissions/candidates') });
+  const grant = useMutation({
+    mutationFn: () => api.post('/timetable/permissions', { professorId, deptId }),
+    onSuccess: () => { setProfessorId(''); qc.invalidateQueries({ queryKey: ['tt', 'permissions'] }); qc.invalidateQueries({ queryKey: ['tt', 'perm-me'] }); toast.success('Timetable permission granted'); },
+    onError: (e) => toast.error(e.message),
+  });
+  const revoke = useMutation({
+    mutationFn: (id) => api.del(`/timetable/permissions/${id}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['tt', 'permissions'] }); qc.invalidateQueries({ queryKey: ['tt', 'perm-me'] }); toast.success('Timetable permission revoked'); },
+    onError: (e) => toast.error(e.message),
+  });
+  const scoped = (list.data || []).filter((p) => p.dept_id === deptId);
+  const allowed = new Set(scoped.map((p) => p.professor_id));
+  const available = (candidates.data || []).filter((p) => p.deptId === deptId && !allowed.has(p.id));
+  return <Card><CardHeader><div><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" />Department timetable permissions</CardTitle><CardDescription>Grant or revoke timetable editing access for professors in {deptCode}. Your authority is limited to this department.</CardDescription></div></CardHeader>
+    <CardContent className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2"><Field label="Professor"><Select className="w-72" value={professorId} onChange={(e) => setProfessorId(e.target.value)}><option value="">Select professor…</option>{available.map((p) => <option key={p.id} value={p.id}>{p.fullName} ({p.loginId})</option>)}</Select></Field><Button onClick={() => grant.mutate()} disabled={!professorId} loading={grant.isPending}>Grant access</Button></div>
+      {list.isLoading ? <Skeleton className="h-16" /> : !scoped.length ? <p className="text-sm text-muted-foreground">No additional professors have timetable access in this department.</p> : <ul className="divide-y rounded-lg border">{scoped.map((p) => <li key={p.id} className="flex items-center justify-between gap-3 px-3 py-2"><div><p className="text-sm font-medium">{p.full_name}</p><p className="font-mono text-[11px] text-muted-foreground">{p.login_id}</p></div><Button size="sm" variant="ghost" loading={revoke.isPending && revoke.variables === p.id} onClick={() => confirm(`Revoke ${p.full_name}'s ${deptCode} permission?`) && revoke.mutate(p.id)}><Trash2 className="h-3.5 w-3.5 text-destructive" />Revoke</Button></li>)}</ul>}
+    </CardContent></Card>;
+}
 
 const ICON = { high: AlertTriangle, medium: Lightbulb, info: Info };
 const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-primary' };
@@ -21,15 +50,18 @@ const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-pri
 export default function TimetableManager() {
   const toast = useToast(); const qc = useQueryClient();
   const classes = useQuery({ queryKey: ['tt', 'classes'], queryFn: () => api.get('/timetable/classes'), retry: false });
+  const access = useQuery({ queryKey: ['tt', 'perm-me'], queryFn: () => api.get('/timetable/permissions/me'), retry: false });
   const [clsKey, setClsKey] = useState('');
   const [tab, setTab] = useState('schedule');
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [sel, setSel] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(null);
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
 
   const cls = classes.data?.find((c) => `${c.deptId}-${c.semester}` === clsKey);
+  const hodDeptCode = classes.data?.find((c) => c.deptId === access.data?.hodDeptId)?.deptCode || 'your department';
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
   useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
 
@@ -46,12 +78,18 @@ export default function TimetableManager() {
   const withForce = async (fn) => {
     try { return await fn(false); } catch (e) {
       if (e.code === 'PROFESSOR_UNAVAILABLE' && confirm(`${e.message}. Place it anyway?`)) return fn(true);
+      if (e.code === 'WORKLOAD_WARNING') {
+        const warning = e.details?.[0];
+        const alternatives = warning?.sessions?.[0]?.replacements?.map(t=>t.name+' ('+t.assigned+'h)').join(', ');
+        if (confirm(`${warning?.name || 'Professor'}: ${warning?.assigned} / ${warning?.limit} hours. ${alternatives ? 'Free replacements: '+alternatives+'. ' : ''}Override and continue?`))
+          return fn(true);
+      }
       throw e;
     }
   };
 
   const gen = useMutation({
-    mutationFn: ({ commit, seed }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, ...(seed && { seed }) }),
+    mutationFn: ({ commit, seed, acknowledge }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, ...(seed && { seed }), ...(acknowledge && { acknowledge }) }),
     onSuccess: (r) => {
       if (r.committed) { setPreview(null); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
       else setPreview(r);
@@ -60,55 +98,78 @@ export default function TimetableManager() {
   });
   const place = useMutation({ mutationFn: (b) => withForce((force) => api.put('/timetable/slots', { ...b, ...(force && { force: true }) })), onSuccess: () => { setAdding(null); refresh(); }, onError: err });
   const move = useMutation({ mutationFn: ({ id, weekday, period, roomId }) => withForce((force) => api.post(`/timetable/slots/${id}/move`, { weekday, period, ...(roomId !== undefined && { roomId }), ...(force && { force: true }) })), onSuccess: () => { setSel(null); refresh(); }, onError: err });
-  const lock = useMutation({ mutationFn: ({ id, locked }) => api.post(`/timetable/slots/${id}/lock`, { locked }), onSuccess: (_r, v) => { setSel((s) => s && { ...s, locked: v.locked }); refresh(); }, onError: err });
-  const del = useMutation({ mutationFn: (id) => api.del(`/timetable/slots/${id}`), onSuccess: () => { setSel(null); refresh(); }, onError: err });
+  const lock = useMutation({ mutationFn: ({ id, locked }) => api.post(`/timetable/slots/${id}/lock`, { locked }), onSuccess: (_r, v) => { setSel((s) => s && { ...s, locked: v.locked }); setEditing(null); refresh(); }, onError: err });
+  const del = useMutation({ mutationFn: (id) => api.del(`/timetable/slots/${id}`), onSuccess: () => { setSel(null); setEditing(null); refresh(); toast.success('Timetable slot cleared'); }, onError: err });
 
   const slots = useMemo(() => (preview ? preview.slots.filter((s) => s.divisionId === divId).map((s) => ({ ...s, preview: true })) : saved.data?.slots || []), [preview, saved.data, divId]);
   const grid = saved.data;
 
   const onCell = (weekday, period, slot) => {
     if (preview) return;
-    if (!sel) { if (slot) setSel(slot); else setAdding({ weekday, period }); return; }
+    if (slot) { setSel(slot); setEditing(slot); return; }
+    if (!sel) {
+      if (slot) setSel(slot);
+      else {
+        const fixedRoomId = cls?.divisions?.find((d) => d.id === divId)?.fixedRoomId;
+        setAddForm({ subjectId: '', roomId: fixedRoomId ? String(fixedRoomId) : '' });
+        setAdding({ weekday, period });
+      }
+      return;
+    }
     if (slot && slot.id === sel.id) return setSel(null);
     if (slot) return setSel(slot);
     move.mutate({ id: sel.id, weekday, period });
   };
 
-  if (classes.isLoading) return <Skeleton className="h-96" />;
+  if (classes.isLoading) return <PageState title="Timetable manager" query={classes} />;
   if (classes.error) return <EmptyState icon={AlertTriangle} title="You can’t manage timetables" hint="Ask the administrator to give you timetable permission." />;
-  if (!classes.data.length) return <EmptyState title="No classes found" hint="Create departments and subjects first." />;
+  if (!classes.data.length) return access.data?.isHod ? <><PageHeader title="Timetable manager" description="Manage timetable editing access within your department." /><DelegatedPermissions deptId={access.data.hodDeptId} deptCode="your department" /></> : <EmptyState title="No classes found" hint="Create departments and subjects first." />;
   const divisions = cls?.divisions || [];
   const needed = subjects.data?.reduce((a, s) => a + (s.teachers?.some((t) => t.divisionId === divId) ? s.weekly : 0), 0) || 0;
 
   return (
     <>
       <PageHeader title="Timetable manager" description="Generate a conflict-free timetable per division, then fine-tune it. Every division gets its own."
-        actions={<>
-          <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
-          <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>
-        </>} />
+        actions={<Button onClick={() => { setTab('schedule'); gen.mutate({ commit: false }); }} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>} />
 
-      <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'schedule', label: 'Timetable', icon: Wand2 }, { value: 'teachers', label: 'Who teaches what', icon: Users }]} />
-      {tab === 'teachers' ? <TeachingAssignments cls={cls} /> : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
+        <Tabs value={tab} onChange={setTab} items={[{ value: 'teachers', label: '1. Who teaches what', icon: Users }, { value: 'schedule', label: '2. Build timetable', icon: Wand2 }, { value: 'review', label: '3. Review', icon: Sparkles, count: sugg.data?.suggestions.length || undefined }, ...(access.data?.isHod ? [{ value: 'permissions', label: '4. Permissions', icon: ShieldCheck }] : [])]} />
+      </div>
+      {tab === 'permissions' && access.data?.isHod ? <DelegatedPermissions deptId={access.data.hodDeptId} deptCode={hodDeptCode} /> : tab === 'teachers' ? <TeachingAssignments cls={cls} /> : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
+        {tab === 'schedule' && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
-        </div>
+        </div>}
+        {tab === 'schedule' && divId && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+          <Badge tone="primary">Fixed classroom · {rooms.data?.find(r=>r.id===divisions.find(d=>d.id===divId)?.fixedRoomId)?.name || 'Not assigned'}</Badge>
+          <FixedClassroomPicker division={divisions.find(d=>d.id===divId)} />
+        </div>}
 
         {preview && (
           <Card className="mb-4 border-accent/60 bg-accent/10"><CardContent className="flex flex-wrap items-center justify-between gap-3">
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
-              <p className="text-xs text-muted-foreground">{preview.placed} lectures placed for all divisions{preview.unplaced.length ? ` · ${preview.unplaced.reduce((a, u) => a + u.missing, 0)} could not be placed` : ' · everything fits'} · locked slots are kept</p></div>
+              <p className="text-xs text-muted-foreground">{preview.placed} timetable periods placed for all divisions{preview.unplaced.length ? ` · ${preview.unplaced.length} requirement(s) could not be placed` : ' · all required sessions fit'} · locked slots are kept</p></div>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setPreview(null)}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
-              <Button onClick={() => gen.mutate({ commit: true, seed: preview.seed })} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
+              <Button disabled={preview.unplaced.length > 0 || preview.report?.canApply === false} onClick={() => {
+                const hasWarnings = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity.valid === false;
+                if (!hasWarnings || confirm('Acknowledge workload and capacity warnings and publish?'))
+                  gen.mutate({ commit: true, seed: preview.seed, acknowledge: hasWarnings });
+              }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
-            {preview.unplaced.length > 0 && <ul className="w-full space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• {cls.divisions.find((d) => d.id === u.divisionId)?.name ? `Division ${cls.divisions.find((d) => d.id === u.divisionId).name}` : ''}: {subjects.data?.find((s) => s.id === u.subjectId)?.name} — {u.missing} lecture(s) missing. {u.reason}</li>)}</ul>}
+            <ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} />
+            {preview.quotas && <div className="w-full space-y-1 text-xs"><p className="font-semibold">Subject quota summary</p>{preview.quotas.map((q,i) => <p key={i}>{subjects.data?.find(s=>s.id===q.subjectId)?.name || q.subjectId} · Theory: {q.theory.scheduled}/{q.theory.required}{q.labs.length ? ` · Lab: ${q.labs.map(b=>`${b.scheduled}/${b.required} periods per batch ${b.batchNumber}`).join(" · ")}` : ''}</p>)}</div>}
+            {preview.workloadWarnings?.map(w => <div key={w.professorId} className="w-full rounded-md border border-red-400 bg-red-50 p-3 text-sm text-red-800">
+              <p className="font-semibold">{w.name} · {w.assigned} / {w.limit} hrs — Overload warning</p>
+              {w.sessions.map((s,i)=><p key={i} className="mt-1 text-xs">Subject {subjects.data?.find(x=>x.id===s.subjectId)?.name || s.subjectId} · {WEEKDAYS[s.weekday]} P{s.period} · {s.replacements.slice(0,3).map(t=>t.name+' ('+t.assigned+'/'+t.limit+'h)').join(', ') || 'No free replacement'}</p>)}
+            </div>)}
+            {preview.unplaced.length > 0 && <ul className="w-full space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• Division {u.divisionName || cls.divisions.find((d) => d.id === u.divisionId)?.name || u.divisionId}: {subjects.data?.find((s) => s.id === u.subjectId)?.name || u.subjectCode || u.subjectId} · {u.type === 'lab' ? `Practical ${u.batchKey || ''}` : 'Theory'} — {u.missing} period(s) missing{u.professorName ? ` · ${u.professorName}` : ''}. {u.reason}</li>)}</ul>}
           </CardContent></Card>
         )}
 
-        <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+        {tab === 'schedule' && <div className={cn('grid gap-4', sel && !preview && 'xl:grid-cols-[1fr_340px]')}>
           <div className="space-y-2">
             {!grid ? <Skeleton className="h-96" /> : (
               <TimetableGrid periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
@@ -123,6 +184,7 @@ export default function TimetableManager() {
               <Card><CardHeader><div><CardTitle>{sel.subjectName}</CardTitle><CardDescription>{sel.professorName} · {WEEKDAYS[sel.weekday]} P{sel.period}</CardDescription></div><button onClick={() => setSel(null)} aria-label="Close" className="rounded p-1 hover:bg-muted"><X className="h-4 w-4" /></button></CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setEditing(sel)}>Edit block</Button>
                     <Button size="sm" variant="outline" onClick={() => lock.mutate({ id: sel.id, locked: !sel.locked })}>{sel.locked ? <><LockOpen className="h-3.5 w-3.5" />Unlock</> : <><Lock className="h-3.5 w-3.5" />Lock</>}</Button>
                     <Button size="sm" variant="outline" onClick={() => confirm('Remove this lecture from the timetable?') && del.mutate(sel.id)}><Trash2 className="h-3.5 w-3.5 text-destructive" />Remove</Button>
                   </div>
@@ -135,7 +197,10 @@ export default function TimetableManager() {
                       </li>))}</ul>)}
                 </CardContent></Card>
             ) : null}
+          </div>
+        </div>}
 
+        {tab === 'review' && (
             <Card>
               <CardHeader><div><CardTitle className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" />Smart assistant</CardTitle><CardDescription>Rule-based review of this class</CardDescription></div></CardHeader>
               <CardContent className="space-y-2">
@@ -149,15 +214,21 @@ export default function TimetableManager() {
                   </ul>)}
               </CardContent>
             </Card>
-          </div>
-        </div>
+        )}
       </>)}
 
+      {editing && <BlockEditor key={editing.id} slot={editing} slots={slots} subjects={subjects.data || []}
+        rooms={rooms.data || []} config={grid.config} division={divisions.find(d=>d.id===divId)?.name}
+        semester={cls.semester} onClose={()=>setEditing(null)}
+        onClear={()=>confirm('Clear this timetable block?') && del.mutate(editing.id)}
+        onToggleLock={()=>lock.mutate({id:editing.id,locked:!editing.locked})}
+        onSelectSlot={next=>setEditing(next)}
+        onSaved={()=>{setEditing(null);setSel(null);refresh();toast.success('Block updated');}} />}
       <Dialog open={!!adding} onClose={() => setAdding(null)} title="Add a lecture" description={adding && `${WEEKDAYS[adding.weekday]} · period ${adding.period}`}
         footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId, roomId: addForm.roomId ? +addForm.roomId : null })}>Add</Button></>}>
         <div className="space-y-4">
-          <Field label="Subject"><Select value={addForm.subjectId} onChange={(e) => setAddForm({ ...addForm, subjectId: e.target.value })}><option value="">Select…</option>{(subjects.data || []).map((s) => { const have = slots.filter((x) => x.subjectId === s.id).length; const t = s.teachers?.find((x) => x.divisionId === divId); return <option key={s.id} value={s.id} disabled={!t}>{s.code} · {s.name} — {t?.professorName || 'no professor for this division'} ({have}/{s.weekly})</option>; })}</Select></Field>
-          <Field label="Room (optional)"><Select value={addForm.roomId} onChange={(e) => setAddForm({ ...addForm, roomId: e.target.value })}><option value="">No room</option>{(rooms.data || []).map((r) => <option key={r.id} value={r.id}>{r.name} · {r.capacity} seats</option>)}</Select></Field>
+          <Field label="Subject"><Select value={addForm.subjectId} onChange={(e) => setAddForm({ ...addForm, subjectId: e.target.value })}><option value="">Select…</option>{(subjects.data || []).map((s) => { const have = slots.filter((x) => x.subjectId === s.id).length; const t = s.teachers?.find((x) => x.divisionId === divId); return <option key={s.id} value={s.id} disabled={!t}>{s.code} · {s.name} — L{s.lectureHours ?? s.weekly}h / Lab{s.labHours ?? 0}h · {t?.professorName || 'no professor for this division'} ({have}/{s.weekly})</option>; })}</Select></Field>
+          <Field label="Classroom"><Select value={addForm.roomId} onChange={(e) => setAddForm({ ...addForm, roomId: e.target.value })}><option value="">{divisions.find(d=>d.id===divId)?.fixedRoomId ? 'Use fixed classroom' : 'No room'}</option>{(rooms.data || []).filter(r=>r.is_available && r.room_type==='CLASSROOM').map((r) => <option key={r.id} value={r.id}>{r.name} · {r.capacity} seats</option>)}</Select></Field>
           <p className="text-xs text-muted-foreground">The server rejects clashes (professor, division, room) and warns if the professor is outside their availability.</p>
         </div>
       </Dialog>

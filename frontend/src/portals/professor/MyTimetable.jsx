@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, CalendarClock, Info, Lightbulb, Save, Sparkles, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, Building2, CalendarClock, Info, Lightbulb, Save, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useSite } from '@/context/ThemeContext';
 import { useToast } from '@/components/ui/toast';
@@ -13,6 +13,7 @@ import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
 import { cn, WEEKDAYS } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 const PRESETS = [
   ['Full day', (g) => [g.first, g.last]],
@@ -131,13 +132,33 @@ function Assistant() {
 
 export default function MyTimetable() {
   const [tab, setTab] = useState('grid');
-  const me = useQuery({ queryKey: ['tt', 'me'], queryFn: () => api.get('/timetable/me') });
+  const me = useQuery({ queryKey: ['tt', 'me'], queryFn: () => api.get('/timetable/me'), refetchInterval: 15000, refetchOnWindowFocus: true });
   const cfg = useQuery({ queryKey: ['tt', 'config'], queryFn: () => api.get('/timetable/config') });
-  if (me.isLoading || cfg.isLoading) return <Skeleton className="h-96" />;
-  const { slots, periods, config } = me.data;
+  if (!me.data || !cfg.data) return <PageState title="My timetable" query={me.data ? cfg : me} />;
+  const { slots, periods, config, workload, fixedClassrooms = [] } = me.data;
   return (
     <>
-      <PageHeader title="My timetable" description="Your lectures across all divisions, your availability and AI-style suggestions." />
+      <PageHeader title="My timetable" description="Your lectures across all divisions, your availability and suggestions."
+        actions={fixedClassrooms.some(d=>d.roomName) && <div className="flex flex-wrap justify-end gap-2">{fixedClassrooms.filter(d=>d.roomName).map(d=><Badge key={d.divisionId} tone="primary" className="px-3 py-1.5"><Building2 className="h-3.5 w-3.5" />Fixed classroom · {d.deptCode} S{d.semester}-{d.name} · {d.roomName}</Badge>)}</div>} />
+      {workload && <Card className="mb-4">
+        <CardHeader><div><CardTitle>Weekly workload</CardTitle><CardDescription>{workload.assigned} / {workload.limit} hours · {workload.remaining} hours remaining</CardDescription></div>
+          {workload.overloaded && <Badge tone="danger">Overload warning</Badge>}</CardHeader>
+        <CardContent>
+          <div role="progressbar" aria-label="Weekly teaching workload" aria-valuemin={0} aria-valuemax={Math.max(workload.limit,workload.assigned)} aria-valuenow={workload.assigned} className="h-2 overflow-hidden rounded-full bg-muted">
+            <div className={workload.overloaded ? 'h-full bg-destructive' : 'h-full bg-primary'} style={{width: (workload.limit ? Math.min(100,workload.assigned/workload.limit*100) : workload.assigned ? 100 : 0)+'%'}} />
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-5">
+            {config.workingDays.map(d=>{
+              const hours=workload.daily[d] || 0;
+              const peak=Math.max(6,...config.workingDays.map(day=>workload.daily[day] || 0));
+              return <div key={d} className="space-y-1" title={`${WEEKDAYS[d]}: ${hours} teaching hours`}>
+                <div className="flex justify-between text-[11px] text-muted-foreground"><span>{WEEKDAYS[d]}</span><b className="text-foreground">{hours}h</b></div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary/70" style={{width:`${Math.min(100,hours/peak*100)}%`}} /></div>
+              </div>;
+            })}
+          </div>
+        </CardContent>
+      </Card>}
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'grid', label: 'Timetable', icon: CalendarClock, count: slots.length }, { value: 'avail', label: 'My availability', icon: SlidersHorizontal }, { value: 'assist', label: 'Suggestions', icon: Sparkles }]} />
       {tab === 'grid' && (slots.length === 0 ? <EmptyState icon={CalendarClock} title="No lectures scheduled yet" hint="Once a timetable is generated, your classes appear here." /> : (
         <TimetableGrid periods={periods} config={config} slots={slots}

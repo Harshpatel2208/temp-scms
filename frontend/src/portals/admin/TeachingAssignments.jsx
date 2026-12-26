@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Select } from '@/components/ui/form';
+import { Input, Select } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, Skeleton } from '@/components/ui/misc';
 
@@ -37,6 +37,13 @@ export function TeachingAssignments({ cls }) {
   if (!divisions.length) return <EmptyState title="No divisions in this class yet" hint="Create divisions (A, B, C…) in Timetable Setup first." />;
   const unassigned = subjects.filter((s) => s.weekly > 0).reduce((n, s) => n + s.teachers.filter((t) => !cur(s, t)).length, 0);
   const setRow = (s, v) => setPick((p) => ({ ...p, ...Object.fromEntries(s.teachers.map((t) => [`${s.id}|${t.divisionId}`, v])) }));
+  const taughtIds = new Set(subjects.flatMap(s=>s.teachers.map(t=>t.professorId).filter(Boolean)));
+  const [hours,setHours] = useState({});
+  const workloadSave = useMutation({
+    mutationFn: ({professorId,value}) => api.put('/timetable/professors/'+professorId+'/workload',{deptId:cls.deptId,hours:Number(value)}),
+    onSuccess: () => {toast.success('Weekly workload limit saved');qc.invalidateQueries({queryKey:['tt']});qc.invalidateQueries({queryKey:['admin','teachers']});},
+    onError: e=>toast.error(e.message)
+  });
 
   return (
     <Card>
@@ -62,7 +69,7 @@ export function TeachingAssignments({ cls }) {
               </tr>
               {subjects.map((s) => (
                 <tr key={s.id}>
-                  <td className="px-3 py-2"><p className="font-medium">{s.name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.code} · {s.weekly}/wk {s.weekly === 0 && <Badge>not timetabled</Badge>}</p></td>
+                  <td className="px-3 py-2"><p className="font-medium">{s.name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.code} · Lecture {s.lectureHours ?? s.weekly}h/wk · Lab {s.labHours ?? 0}h/wk{s.labType ? ` · ${s.labType}` : ''} {s.weekly === 0 && <Badge>not timetabled</Badge>}</p></td>
                   {s.teachers.map((t) => (
                     <td key={t.divisionId} className="px-2 py-2">
                       <Select className={`h-8 min-w-[170px] text-xs ${`${s.id}|${t.divisionId}` in pick ? 'border-primary ring-1 ring-primary/40' : ''}`} value={cur(s, t)} aria-label={`${s.name}, division ${divisions.find((d) => d.id === t.divisionId).name}`}
@@ -79,6 +86,24 @@ export function TeachingAssignments({ cls }) {
           </table>
         </div>
         <p className="text-xs text-muted-foreground">Changing a teacher removes that division's lectures of the subject from the timetable (they were booked for the old teacher) — use <b>Generate preview</b> afterwards. Attendance, marks and the student cabin finder follow these assignments automatically.</p>
+        <section className="border-t pt-4">
+          <h3 className="mb-2 text-sm font-semibold">Weekly workload limits</h3>
+          <p className="mb-3 text-xs text-muted-foreground">Theory periods count as one hour. Each practical session counts as two hours.</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {professors.filter(p=>p.sameDept || taughtIds.has(p.id)).map(p=>{
+              const value=hours[p.id] ?? p.weeklyWorkloadHours ?? 18;
+              return <div key={p.id} className="flex items-end gap-2 rounded-md border p-2">
+                <label className="min-w-0 flex-1 text-xs"><span className="mb-1 block truncate font-medium">{p.name}</span>
+                  <Input aria-label={p.name+' maximum weekly hours'} type="number" min={0} max={168} value={value}
+                    onChange={e=>setHours(h=>({...h,[p.id]:e.target.value}))} />
+                </label>
+                <Button size="sm" variant="outline" disabled={value===(p.weeklyWorkloadHours ?? 18) || !Number.isInteger(Number(value)) || Number(value)<0 || Number(value)>168}
+                  loading={workloadSave.isPending && workloadSave.variables?.professorId===p.id}
+                  onClick={()=>workloadSave.mutate({professorId:p.id,value})}>Save</Button>
+              </div>;
+            })}
+          </div>
+        </section>
       </CardContent>
     </Card>
   );

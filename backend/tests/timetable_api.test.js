@@ -45,7 +45,7 @@ describe('timetable (real PostgreSQL)', { skip }, () => {
     classes = (await api('GET', '/api/timetable/classes', { token: admin.token })).body;
     // generate every class as admin
     for (const c of classes) {
-      const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: c.deptId, semester: c.semester, commit: true, seed: 11 } });
+      const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: c.deptId, semester: c.semester, commit: true, seed: 11, acknowledge: true } });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.unplaced.length, 0, 'demo data should be fully schedulable');
     }
@@ -175,8 +175,8 @@ describe('timetable (real PostgreSQL)', { skip }, () => {
     test('re-generation honours the new window', async () => {
       const dept = (await pool.query(`SELECT DISTINCT dv.dept_id, dv.semester FROM timetable_slots t JOIN divisions dv ON dv.id=t.division_id WHERE t.professor_id=$1`, [prof3.user.id])).rows;
       for (const d of dept) {
-        const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: d.dept_id, semester: d.semester, commit: true } });
-        assert.equal(r.status, 200);
+        const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: d.dept_id, semester: d.semester, commit: true, acknowledge: true } });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
       }
       const { rows } = await pool.query('SELECT max(period) m FROM timetable_slots WHERE professor_id=$1', [prof3.user.id]);
       assert.ok(rows[0].m <= 3);
@@ -225,14 +225,14 @@ describe('timetable (real PostgreSQL)', { skip }, () => {
       assert.equal((await pool.query('SELECT count(*)::int n FROM timetable_slots WHERE professor_id=$1 AND weekday=$2 AND period=$3', [prof, free.w, free.p])).rows[0].n, 1);
     });
     test('concurrent generation for different classes never produces a clash', async () => {
-      const rs = await Promise.all(classes.map((c) => api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: c.deptId, semester: c.semester, commit: true } })));
+      const rs = await Promise.all(classes.map((c) => api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: c.deptId, semester: c.semester, commit: true, acknowledge: true } })));
       assert.ok(rs.every((r) => r.status === 200), rs.map((r) => r.status).join());
       assert.equal((await pool.query('SELECT 1 FROM timetable_slots GROUP BY professor_id, weekday, period HAVING count(*)>1')).rowCount, 0);
     });
     test('locked slots survive re-generation', async () => {
       const s = (await pool.query('SELECT t.id, dv.dept_id, dv.semester, t.weekday, t.period FROM timetable_slots t JOIN divisions dv ON dv.id=t.division_id ORDER BY t.id LIMIT 1')).rows[0];
       assert.equal((await api('POST', `/api/timetable/slots/${s.id}/lock`, { token: admin.token, body: { locked: true } })).status, 200);
-      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: s.dept_id, semester: s.semester, commit: true } });
+      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: s.dept_id, semester: s.semester, commit: true, acknowledge: true } });
       const after = (await pool.query('SELECT weekday, period, locked FROM timetable_slots WHERE id=$1', [s.id])).rows[0];
       assert.deepEqual(after, { weekday: s.weekday, period: s.period, locked: true });
     });
@@ -272,5 +272,78 @@ describe('timetable (real PostgreSQL)', { skip }, () => {
       await api('PUT', '/api/admin/settings', { token: admin.token, body: { modules: { student: { timetable: true } } } });
       assert.equal((await api('GET', '/api/timetable/me', { token: stuA.token })).status, 200);
     });
+  });
+
+  test('phase 13: fixed room, theory/lab edit, batch roster, clear and swap persist without regeneration', async()=>{
+    const baseConfig={periodsPerDay:7,startTime:'09:00',periodMinutes:50,breaks:[{afterPeriod:4,minutes:40}],workingDays:[1,2,3,4,5]};
+    await api('PUT','/api/timetable/config',{token:admin.token,body:baseConfig});
+    const setup=(await pool.query(`SELECT s.id AS "subjectId",s.dept_id AS "deptId",s.semester,s.lab_hours AS "labHours",s.lecture_hours AS "lectureHours",
+        s.weekly_periods AS "weeklyPeriods",s.lab_type AS "labType",
+        COALESCE(a.professor_id,s.professor_id) AS "professorId",d.id AS "divisionId",d.name AS "divisionName",d.fixed_classroom_id AS "fixedRoomId"
+      FROM subjects s JOIN divisions d ON d.dept_id=s.dept_id AND d.semester=s.semester
+      LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=d.id
+      WHERE s.code='CS301' AND d.id=(SELECT division_id FROM student_profiles WHERE user_id=$1)`,[stuA.user.id])).rows[0];
+    assert.ok(setup);
+    const oldWindows=(await pool.query('SELECT weekday,start_time,end_time FROM professor_availability WHERE professor_id=$1',[setup.professorId])).rows;
+    const oldLimit=(await pool.query('SELECT weekly_workload_hours FROM professor_profiles WHERE user_id=$1',[setup.professorId])).rows[0]?.weekly_workload_hours;
+    const oldSlotRooms=(await pool.query("SELECT id,room_id FROM timetable_slots WHERE division_id=$1 AND session_type='theory'",[setup.divisionId])).rows;
+    const classRoom=(await pool.query("INSERT INTO rooms(name,room_code,capacity,room_type,is_available) VALUES($1,$2,90,'CLASSROOM',true) RETURNING id",[`P13 classroom ${Date.now()}`,`P13C${Date.now()}`])).rows[0].id;
+    const labRoom=(await pool.query("INSERT INTO rooms(name,room_code,capacity,room_type,is_available) VALUES($1,$2,33,'COMPUTER_LAB',true) RETURNING id",[`P13 lab ${Date.now()}`,`P13L${Date.now()}`])).rows[0].id;
+    const createdIds=[]; let labSession=null;
+    try {
+      await pool.query('DELETE FROM professor_availability WHERE professor_id=$1',[setup.professorId]);
+      await pool.query('UPDATE professor_profiles SET weekly_workload_hours=100 WHERE user_id=$1',[setup.professorId]);
+      await pool.query('UPDATE subjects SET lecture_hours=1,weekly_periods=1,lab_hours=2,lab_type=\'COMPUTER_LAB\' WHERE id=$1',[setup.subjectId]);
+      await pool.query('INSERT INTO lab_subjects(room_id,subject_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[labRoom,setup.subjectId]);
+      const fixed=await api('PUT',`/api/timetable/divisions/${setup.divisionId}/classroom`,{token:admin.token,body:{roomId:classRoom}});
+      assert.equal(fixed.status,200,JSON.stringify(fixed.body));
+      const free=(await pool.query(`SELECT w AS weekday,p AS period FROM generate_series(1,5) w CROSS JOIN generate_series(1,6) p
+        WHERE p<>4 AND NOT EXISTS (SELECT 1 FROM timetable_slots t WHERE t.weekday=w AND t.period IN (p,p+1) AND
+          (t.division_id=$1 OR t.professor_id=$2 OR t.room_id=$3))
+        ORDER BY w,p LIMIT 3`,[setup.divisionId,setup.professorId,classRoom])).rows;
+      assert.equal(free.length,3,'need three open cells, including a consecutive lab pair');
+      const makeTheory=async cell=>{
+        const r=await api('PUT','/api/timetable/slots',{token:admin.token,body:{divisionId:setup.divisionId,weekday:cell.weekday,period:cell.period,subjectId:setup.subjectId}});
+        assert.equal(r.status,201,JSON.stringify(r.body)); createdIds.push(r.body.id); return r.body;
+      };
+      const one=await makeTheory(free[0]); const two=await makeTheory(free[1]);
+      const moved=await api('PUT',`/api/timetable/blocks/${one.id}`,{token:admin.token,body:{weekday:free[2].weekday,period:free[2].period,
+        subjectId:setup.subjectId,professorId:setup.professorId,roomId:classRoom,sessionType:'theory',batchKey:null}});
+      assert.equal(moved.status,200,JSON.stringify(moved.body));
+      const swap=await api('POST',`/api/timetable/blocks/${one.id}/swap`,{token:admin.token,body:{otherId:two.id}});
+      assert.equal(swap.status,200,JSON.stringify(swap.body));
+      const afterSwap=(await pool.query('SELECT id,weekday,period,room_id FROM timetable_slots WHERE id=ANY($1::bigint[]) ORDER BY id',[createdIds])).rows;
+      assert.equal(afterSwap.find(x=>x.id===one.id).period,free[1].period);
+      assert.equal(afterSwap.find(x=>x.id===two.id).period,free[2].period);
+      const batch=(await pool.query('SELECT id FROM practical_batches WHERE division_id=$1 AND subject_id IS NULL AND batch_number=1',[setup.divisionId])).rows[0];
+      const convert=await api('PUT',`/api/timetable/blocks/${one.id}`,{token:admin.token,body:{weekday:free[0].weekday,period:free[0].period,
+        subjectId:setup.subjectId,professorId:setup.professorId,roomId:labRoom,sessionType:'lab',batchKey:`${setup.semester}${setup.divisionName}1`}});
+      assert.equal(convert.status,200,JSON.stringify(convert.body));
+      const practical=(await pool.query('SELECT id,session_id,batch_id,period FROM timetable_slots WHERE id=$1 OR session_id=(SELECT session_id FROM timetable_slots WHERE id=$1) ORDER BY period',[one.id])).rows;
+      assert.equal(practical.length,2); assert.ok(practical.every(x=>x.batch_id===batch.id)); labSession=practical[0].session_id;
+      assert.equal((await pool.query('SELECT room_id FROM timetable_slots WHERE id=$1',[two.id])).rows[0].room_id,classRoom);
+      const batchTwo=(await pool.query('SELECT id FROM practical_batches WHERE division_id=$1 AND subject_id IS NULL AND batch_number=2',[setup.divisionId])).rows[0];
+      const overlapping=await api('PUT',`/api/timetable/blocks/${two.id}`,{token:admin.token,body:{weekday:free[0].weekday,period:free[0].period,
+        subjectId:setup.subjectId,professorId:setup.professorId,roomId:labRoom,sessionType:'lab',batchKey:`${setup.semester}${setup.divisionName}2`}});
+      assert.equal(overlapping.status,409); assert.equal(overlapping.body.code,'BLOCK_CONFLICT'); assert.ok(batchTwo);
+      const roster=await api('GET',`/api/professor/subjects/${setup.subjectId}/students?divisionId=${setup.divisionId}&batchId=${batch.id}`,{token:admin.token});
+      const expected=(await pool.query('SELECT count(*)::int n FROM practical_batch_students WHERE batch_id=$1',[batch.id])).rows[0].n;
+      const divisionSize=(await pool.query('SELECT count(*)::int n FROM student_profiles WHERE division_id=$1',[setup.divisionId])).rows[0].n;
+      assert.equal(roster.status,200); assert.equal(roster.body.length,expected); assert.ok(roster.body.length<divisionSize);
+      const clear=await api('DELETE',`/api/timetable/slots/${one.id}`,{token:admin.token});
+      assert.equal(clear.status,200); assert.equal((await pool.query('SELECT count(*)::int n FROM timetable_slots WHERE session_id=$1',[labSession])).rows[0].n,0);
+      const grid=await api('GET','/api/timetable/me',{token:stuA.token});
+      assert.equal(grid.body.division.fixedClassroomName,(await pool.query('SELECT name FROM rooms WHERE id=$1',[classRoom])).rows[0].name);
+    } finally {
+      if(createdIds.length) await pool.query('DELETE FROM timetable_slots WHERE id=ANY($1::bigint[])',[createdIds]);
+      if(labSession) await pool.query('DELETE FROM timetable_slots WHERE session_id=$1',[labSession]);
+      await api('PUT',`/api/timetable/divisions/${setup.divisionId}/classroom`,{token:admin.token,body:{roomId:setup.fixedRoomId}}).catch(()=>{});
+      for(const row of oldSlotRooms) await pool.query('UPDATE timetable_slots SET room_id=$2 WHERE id=$1',[row.id,row.room_id]);
+      await pool.query('UPDATE subjects SET lecture_hours=$2,weekly_periods=$3,lab_hours=$4,lab_type=$5 WHERE id=$1',[setup.subjectId,setup.lectureHours,setup.weeklyPeriods,setup.labHours,setup.labType]);
+      await pool.query('UPDATE professor_profiles SET weekly_workload_hours=$2 WHERE user_id=$1',[setup.professorId,oldLimit ?? 18]);
+      await pool.query('DELETE FROM professor_availability WHERE professor_id=$1',[setup.professorId]);
+      for(const row of oldWindows) await pool.query('INSERT INTO professor_availability(professor_id,weekday,start_time,end_time) VALUES($1,$2,$3,$4)',[setup.professorId,row.weekday,row.start_time,row.end_time]);
+      await pool.query('DELETE FROM rooms WHERE id=ANY($1::int[])',[[classRoom,labRoom]]);
+    }
   });
 });

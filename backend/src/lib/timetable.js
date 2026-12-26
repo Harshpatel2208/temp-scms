@@ -102,9 +102,9 @@ function placementCost(s, u, d, p, rand) {
   return c + (rand ? rand() : 0);
 }
 
-function pickRoom(s, rooms, divisionId, d, p, size) {
-  if (!rooms.length) return { ok: true, roomId: null };
-  const free = rooms.filter((r) => r.capacity >= size && !s.roomBusy.has(k3(r.id, d, p)));
+function pickRoom(s, rooms, divisionId, d, p, size, fixedRoomId = null) {
+  if (!rooms.length) return { ok: !fixedRoomId, roomId: null };
+  const free = rooms.filter((r) => (!fixedRoomId || r.id === fixedRoomId) && r.capacity >= size && !s.roomBusy.has(k3(r.id, d, p)));
   if (!free.length) return { ok: false };
   const home = s.divRoom.get(k2(divisionId, d));
   return { ok: true, roomId: (free.find((r) => r.id === home) || free[0]).id };
@@ -125,6 +125,7 @@ function pickRoom(s, rooms, divisionId, d, p, size) {
 export function generateTimetable({ divisions, lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1, attempts = 12 }) {
   const periods = buildPeriods(config);
   const size = new Map(divisions.map((d) => [d.id, d.size || 0]));
+  const home = new Map(divisions.map(d => [d.id, d.fixedClassroomId]));
   let best = null;
 
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -155,7 +156,7 @@ export function generateTimetable({ divisions, lessons, config = DEFAULT_CONFIG,
             const p = per.period;
             if (s.divBusy.has(k3(q.divisionId, d, p)) || s.profBusy.has(k3(q.professorId, d, p))) continue;
             if (!isAvailable(availability, q.professorId, d, per)) continue;
-            const room = pickRoom(s, rooms, q.divisionId, d, p, size.get(q.divisionId) || 0);
+            const room = pickRoom(s, rooms, q.divisionId, d, p, size.get(q.divisionId) || 0, home.get(q.divisionId));
             if (!room.ok) continue;
             const c = placementCost(s, q, d, p, rand);
             if (c < bestC) { bestC = c; pick = { d, p, roomId: room.roomId }; }

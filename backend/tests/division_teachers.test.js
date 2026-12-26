@@ -41,7 +41,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
     [admin, p1, p2, p3] = await Promise.all(['admin', 'EMP1001', 'EMP1002', 'EMP1003'].map(login));
     sub = (await pool.query("SELECT id, dept_id, semester FROM subjects WHERE code='CS301'")).rows[0];
     divs = (await pool.query('SELECT id, name FROM divisions WHERE dept_id=$1 AND semester=$2 ORDER BY name', [sub.dept_id, sub.semester])).rows;
-    const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5 } });
+    const r = await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5, acknowledge: true } });
     assert.equal(r.status, 200); assert.equal(r.body.unplaced.length, 0);
   });
   after(async () => { await new Promise((r) => server?.close(r)); const { pool: p } = await import('../src/db.js'); await p.end(); await pool?.end(); });
@@ -137,7 +137,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
       assert.equal((await pool.query('SELECT 1 FROM timetable_slots GROUP BY professor_id, weekday, period HAVING count(*)>1')).rowCount, 0);
     });
     test('manual placement takes the teacher of that division', async () => {
-      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5 } }); // restore both divisions' slots
+      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5, acknowledge: true } }); // restore both divisions' slots
       const free = (await pool.query(`SELECT w, p FROM generate_series(1,5) w, generate_series(1,7) p
         WHERE NOT EXISTS (SELECT 1 FROM timetable_slots t WHERE t.division_id=$1 AND t.weekday=w AND t.period=p)
           AND NOT EXISTS (SELECT 1 FROM timetable_slots t WHERE t.professor_id=$2 AND t.weekday=w AND t.period=p) AND p <= 4 LIMIT 1`, [divs[1].id, p2.user.id])).rows[0];
@@ -159,7 +159,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
       const stu = await login('24CSE0001');
       assert.equal((await assign(stu.token, body)).status, 403);
       // EMP1001's permission is CSE only: an ECE class is refused
-      const ece = (await pool.query("SELECT s.id, s.dept_id, s.semester FROM subjects s JOIN departments d ON d.id=s.dept_id WHERE d.code='ECE' AND s.kind='core' LIMIT 1")).rows[0];
+      const ece = (await pool.query("SELECT s.id, s.dept_id, s.semester FROM subjects s JOIN departments d ON d.id=s.dept_id WHERE d.code='ECE' AND s.kind='core' AND EXISTS (SELECT 1 FROM divisions dv WHERE dv.dept_id=s.dept_id AND dv.semester=s.semester) ORDER BY s.semester LIMIT 1")).rows[0];
       const eceDiv = (await pool.query('SELECT id FROM divisions WHERE dept_id=$1 AND semester=$2 LIMIT 1', [ece.dept_id, ece.semester])).rows[0].id;
       const r = await api('PUT', '/api/timetable/assignments', { token: p1.token, body: { deptId: ece.dept_id, semester: ece.semester, assignments: [{ subjectId: ece.id, divisionId: eceDiv, professorId: p3.user.id }] } });
       assert.equal(r.status, 403);
@@ -173,7 +173,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
       assert.ok(m.professors.length >= 9 && m.professors[0].sameDept === true, 'same-department professors come first');
     });
     test('changing a division’s teacher removes only that division’s timetable slots and moves the roster', async () => {
-      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5 } });
+      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5, acknowledge: true } });
       const before = (await pool.query('SELECT division_id, count(*)::int n FROM timetable_slots WHERE subject_id=$1 GROUP BY 1', [sub.id])).rows;
       const r = await assign(admin.token, [{ divisionId: divs[0].id, professorId: p3.user.id }]);
       assert.equal(r.status, 200); assert.equal(r.body.changed, 1);
@@ -326,7 +326,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
 
   describe('admin Teachers list', () => {
     test('admin sees every professor with what they teach, whose class teacher they are, and their load', async () => {
-      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5 } }); // earlier tests cleared some slots
+      await api('POST', '/api/timetable/generate', { token: admin.token, body: { deptId: sub.dept_id, semester: sub.semester, commit: true, seed: 5, acknowledge: true } }); // earlier tests cleared some slots
       const r = await api('GET', '/api/admin/teachers', { token: admin.token });
       assert.equal(r.status, 200); assert.equal(r.body.length, 18); // 9 + the 9 Computer Engineering faculty
       const e1 = r.body.find((t) => t.login_id === 'EMP1001');

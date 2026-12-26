@@ -16,7 +16,7 @@ export const EmptyState = ({ title = 'Nothing here yet', hint, icon: Icon = Inbo
 
 export const PageHeader = ({ title, description, actions }) => (
   <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-    <div>
+    <div className="min-w-0 flex-1 basis-72">
       <h1 className="text-xl font-semibold">{title}</h1>
       {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
     </div>

@@ -27,6 +27,10 @@ DO $$ BEGIN
     ALTER TABLE attendance_sessions DROP CONSTRAINT attendance_sessions_subject_id_session_date_slot_key;
   END IF;
 END $$;
-CREATE UNIQUE INDEX IF NOT EXISTS attendance_sessions_uq ON attendance_sessions (subject_id, COALESCE(division_id, 0), session_date, slot);
+DO $$ BEGIN
+  IF to_regclass('attendance_sessions_batch_uq') IS NULL THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS attendance_sessions_uq ON attendance_sessions (subject_id, COALESCE(division_id, 0), session_date, slot);
+  END IF;
+END $$;
 -- ==== TEACHERS MODULE (END) ====
 COMMIT;

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, CloudOff, ClipboardList, ShieldCheck } from 'lucide-react';
+import { Camera, CloudOff, ClipboardList, GraduationCap, Pencil, Phone, ShieldCheck, User, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { useSite } from '@/context/ThemeContext';
@@ -9,10 +10,30 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, Input, Select, Textarea } from '@/components/ui/form';
-import { ErrorBox, PageHeader, Skeleton } from '@/components/ui/misc';
+import { ErrorBox, KeyValue, PageHeader, Skeleton } from '@/components/ui/misc';
+import { Tabs } from '@/components/ui/tabs';
+import { fmtDate } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 const TRANSPORT = [['college_bus', 'College bus'], ['public_transport', 'Public transport (bus / auto / train)'], ['two_wheeler', 'Own two-wheeler'], ['car', 'Own car'], ['walk_cycle', 'Walking / cycle']];
 const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+const TABS = [{ value: 'personal', label: 'Personal', icon: User }, { value: 'contact', label: 'Contact & address', icon: Phone }, { value: 'family', label: 'Parents & guardian', icon: Users }, { value: 'academic', label: 'Academic', icon: GraduationCap }];
+const CONTACT_KEYS = ['phone', 'phone2', 'email', 'email2', 'permanentAddress', 'localAddress', 'transport', 'emergencyContact'];
+const tabOfField = (path) => (/^(father|mother|guardian)\b/.test(path) ? 'family' : CONTACT_KEYS.includes(path) ? 'contact' : 'personal');
+
+/** Read-only card: a title and a grid of label / value pairs, with an optional photograph. */
+function InfoCard({ title, rows, photo }) {
+  return (
+    <Card>
+      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
+      <CardContent className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+        <dl className="grid flex-1 gap-4 sm:grid-cols-2">{rows.map(([k, v, wide]) => <div key={k} className={wide ? 'sm:col-span-2' : undefined}><KeyValue k={k} v={v} /></div>)}</dl>
+        {photo && <img src={photo} alt={`${title} photograph`} className="h-24 w-20 shrink-0 rounded-lg border object-cover" />}
+      </CardContent>
+    </Card>
+  );
+}
 
 /** Small photo box with an upload button. */
 function PhotoBox({ label, url, onPick, busy }) {
@@ -65,6 +86,10 @@ export default function MyDetails({ forced = false }) {
   const [agree, setAgree] = useState(false); const [photos, setPhotos] = useState({}); const [busyPhoto, setBusyPhoto] = useState('');
   const [err, setErr] = useState(null); const [draftState, setDraftState] = useState(''); const base = useRef('');
   const d = q.data;
+  const profile = useQuery({ queryKey: ['stu', 'profile'], queryFn: () => api.get('/student/profile'), enabled: !forced });
+  const [tab, setTab] = useState('personal'); const [editing, setEditing] = useState(false);
+  // a rejected save opens the tab that holds the first wrong field
+  useEffect(() => { const first = err?.details?.find((x) => x.path !== 'declaration'); if (first) setTab(tabOfField(first.path)); }, [err]);
   if (d && !f) {
     const strip = ({ photoUrl, ...rest }) => rest;
     setF({ ...d.form, father: strip(d.form.father), mother: strip(d.form.mother), guardian: strip(d.form.guardian) });
@@ -113,13 +138,21 @@ export default function MyDetails({ forced = false }) {
     onError: (e) => { setErr(e.status ? e : Object.assign(e, { message: 'Could not reach the server. Your answers are still here — check your connection and press Save again.' })); window.scrollTo({ top: 0, behavior: 'smooth' }); },
   });
 
-  if (!f) return <Skeleton className="h-96" />;
+  if (!f) return forced ? <Skeleton className="h-96" /> : <PageState title="My details" query={q} />;
   const e = (k) => errors[k];
 
+  // the first-login page shows the whole form; "My Details" shows one tab at a time (hidden fields keep their values)
+  const panel = (name) => (forced || tab === name ? 'space-y-4' : 'hidden');
+  const showForm = forced || editing || !d.completed;
+  const cancel = () => { setF(JSON.parse(base.current)); setAadhaar(''); setChangeAadhaar(false); setErr(null); setEditing(false); };
+  // the browser's own validation can only point at a visible field
+  const reveal = (ev) => { const name = ev.target.closest('[data-tab]')?.dataset.tab; if (!forced && name && name !== tab) flushSync(() => setTab(name)); };
+
   const body = (
-    <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); save.mutate(); }}>
+    <form className="space-y-4" onInvalidCapture={reveal} onSubmit={(ev) => { ev.preventDefault(); save.mutate(); }}>
       {err && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{err.details?.length ? 'Please correct the highlighted fields.' : err.message}{err.details?.length ? <ul className="mt-1 list-disc pl-5 text-xs">{err.details.slice(0, 6).map((x) => <li key={x.path}>{x.message}</li>)}</ul> : null}</div>}
 
+      <div data-tab="personal" className={panel('personal')}>
       <Card>
         <CardHeader><div><CardTitle>Personal information</CardTitle><CardDescription>Enrollment no. <b>{d.enrollmentNo}</b> · {d.fullName}</CardDescription></div></CardHeader>
         <CardContent className="space-y-4">
@@ -142,6 +175,9 @@ export default function MyDetails({ forced = false }) {
         </CardContent>
       </Card>
 
+      </div>
+
+      <div data-tab="contact" className={panel('contact')}>
       <Card>
         <CardHeader><div><CardTitle>Contact &amp; address</CardTitle></div></CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -156,12 +192,17 @@ export default function MyDetails({ forced = false }) {
         </CardContent>
       </Card>
 
+      </div>
+
+      <div data-tab="family" className={panel('family')}>
       <Person title="Father" required prefix="father" errors={errors} value={f.father} onChange={(v) => setF({ ...f, father: v })}
         photo={<PhotoBox label="Father's photograph" url={photos.father} busy={busyPhoto === 'father'} onPick={(file) => upload('father', file)} />} />
       <Person title="Mother" required prefix="mother" errors={errors} value={f.mother} onChange={(v) => setF({ ...f, mother: v })}
         photo={<PhotoBox label="Mother's photograph" url={photos.mother} busy={busyPhoto === 'mother'} onPick={(file) => upload('mother', file)} />} />
       <Person title="Local guardian" hint="Only if you stay away from your parents. Leave empty otherwise." prefix="guardian" errors={errors} value={f.guardian} onChange={(v) => setF({ ...f, guardian: v })}
         photo={<PhotoBox label="Guardian's photograph" url={photos.guardian} busy={busyPhoto === 'guardian'} onPick={(file) => upload('guardian', file)} />} />
+
+      </div>
 
       <Card>
         <CardContent className="space-y-4 pt-5">
@@ -182,7 +223,33 @@ export default function MyDetails({ forced = false }) {
     </form>
   );
 
-  if (!forced) return (<><PageHeader title="My details" description="Your personal and parent details, as kept in your mentoring book. Update them whenever something changes." />{body}</>);
+  if (!forced) {
+    const label = (list, v) => list.find((x) => x[0] === v)?.[1] ?? v;
+    const person = (title, key) => <InfoCard title={title} photo={photos[key]} rows={[['Name', f[key].name], ['Occupation', f[key].occupation], ['Contact no. (1)', f[key].phone], ['Contact no. (2)', f[key].phone2], ['Email (1)', f[key].email], ['Email (2)', f[key].email2]]} />;
+    const p = profile.data;
+    return (
+      <div className="mx-auto max-w-4xl">
+        <PageHeader title="My details" description={`${d.fullName} · ${d.enrollmentNo}`}
+          actions={tab !== 'academic' && d.completed && (editing
+            ? <Button variant="outline" onClick={cancel}>Cancel editing</Button>
+            : <Button onClick={() => setEditing(true)}><Pencil className="h-4 w-4" />Edit</Button>)} />
+        <Tabs className="mb-4" value={tab} onChange={setTab} items={TABS} />
+        {tab === 'academic' && (profile.isError ? <ErrorBox error={profile.error} /> : !p ? <Skeleton className="h-48" /> : (
+          <>
+            <InfoCard title="Academic" rows={[['Enrollment no.', p.enrollment_no], ['Department', p.dept_name], ['Semester', p.semester], ['Division', p.division_name], ['Batch', p.batch_year], ['Class teacher', p.class_teacher && `${p.class_teacher}${p.class_teacher_cabin ? ` · cabin ${p.class_teacher_cabin}` : ''}`]]} />
+            <p className="mt-3 text-xs text-muted-foreground">These are set by the college. Ask the administrator to correct them.</p>
+          </>
+        ))}
+        {showForm ? <div className={tab === 'academic' ? 'hidden' : undefined}>{body}</div> : (
+          <>
+            {tab === 'personal' && <InfoCard title="Personal information" photo={photos.self} rows={[['Name as per 12th marksheet', f.nameAs12th], ['Name as per Aadhaar card', f.nameAsAadhaar], ['Aadhaar number', d.aadhaarMasked], ['Date of birth', f.dob && fmtDate(f.dob)], ['Gender', f.gender && f.gender[0].toUpperCase() + f.gender.slice(1)], ['Blood group', f.bloodGroup], ['Height (cm)', f.heightCm], ['Weight (kg)', f.weightKg], ['Serious medical history', f.medicalHistory || 'None', true]]} />}
+            {tab === 'contact' && <InfoCard title="Contact & address" rows={[['Contact no. (1)', f.phone], ['Contact no. (2)', f.phone2], ['Mail ID (1)', f.email], ['Mail ID (2)', f.email2], ['Permanent postal address', f.permanentAddress, true], ['Local / hostel address', f.localAddress, true], ['Mode of transport', label(TRANSPORT, f.transport)], ['Emergency contact no.', f.emergencyContact]]} />}
+            {tab === 'family' && <div className="space-y-4">{person('Father', 'father')}{person('Mother', 'mother')}{f.guardian.name && person('Local guardian', 'guardian')}</div>}
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen bg-muted/40 px-4 py-8">
       <div className="mx-auto max-w-3xl space-y-4">

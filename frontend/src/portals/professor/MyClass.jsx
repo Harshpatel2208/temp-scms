@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Eye, Inbox, ShieldOff, Users, X } from 'lucide-react';
+import { Building2, Check, Eye, Inbox, Users, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { StudentInfoDialog } from '@/components/StudentInfoDialog';
 import { fmtDateTime } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 /** Whole-division requests from teachers of other divisions: approve (optionally narrowing what is shared), decline, or withdraw later. */
 function DivisionRequests() {
@@ -30,7 +31,7 @@ function DivisionRequests() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader><div><CardTitle className="flex items-center gap-2"><Inbox className="h-4 w-4" />Teachers asking to see a whole division</CardTitle><CardDescription>They always get names, enrolment numbers and attendance; you choose whether to add anything more.</CardDescription></div></CardHeader>
+        <CardHeader><div><CardTitle>Teachers asking to see a whole division</CardTitle><CardDescription>They always get names, enrolment numbers and attendance; you choose whether to add anything more.</CardDescription></div></CardHeader>
         {inbox.isLoading ? <CardContent><Skeleton className="h-24" /></CardContent> : !inbox.data.length ? <CardContent><EmptyState title="No pending requests" /></CardContent> : (
           <ul className="divide-y">{inbox.data.map((r) => (
             <li key={r.id} className="space-y-2 px-4 py-3">
@@ -44,7 +45,7 @@ function DivisionRequests() {
         )}
       </Card>
       <Card>
-        <CardHeader><div><CardTitle className="flex items-center gap-2"><ShieldOff className="h-4 w-4" />Divisions currently shared</CardTitle><CardDescription>Access ends automatically; you can withdraw it any time.</CardDescription></div></CardHeader>
+        <CardHeader><div><CardTitle>Divisions currently shared</CardTitle><CardDescription>Access ends automatically; you can withdraw it any time.</CardDescription></div></CardHeader>
         {!shared.data?.length ? <CardContent><EmptyState title="Nothing is shared right now" /></CardContent> : (
           <ul className="divide-y">{shared.data.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
@@ -104,7 +105,7 @@ function Requests() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader><div><CardTitle className="flex items-center gap-2"><Inbox className="h-4 w-4" />Requests from other teachers</CardTitle><CardDescription>Subject teachers only see names and attendance. Approve to share more for a limited time.</CardDescription></div></CardHeader>
+        <CardHeader><div><CardTitle>Requests from other teachers</CardTitle><CardDescription>Subject teachers only see names and attendance. Approve to share more for a limited time.</CardDescription></div></CardHeader>
         {inbox.isLoading ? <CardContent><Skeleton className="h-24" /></CardContent> : !inbox.data.length ? <CardContent><EmptyState title="No pending requests" /></CardContent> : (
           <ul className="divide-y">
             {inbox.data.map((r) => (
@@ -121,7 +122,7 @@ function Requests() {
         )}
       </Card>
       <Card>
-        <CardHeader><div><CardTitle className="flex items-center gap-2"><ShieldOff className="h-4 w-4" />Currently shared</CardTitle><CardDescription>Access ends automatically; you can withdraw it any time.</CardDescription></div></CardHeader>
+        <CardHeader><div><CardTitle>Currently shared</CardTitle><CardDescription>Access ends automatically; you can withdraw it any time.</CardDescription></div></CardHeader>
         {!shared.data?.length ? <CardContent><EmptyState title="Nothing is shared right now" /></CardContent> : (
           <ul className="divide-y">
             {shared.data.map((r) => (
@@ -151,15 +152,20 @@ function Requests() {
 export default function MyClass() {
   const [tab, setTab] = useState('students');
   const divs = useQuery({ queryKey: ['mentor', 'divisions'], queryFn: () => api.get('/mentor/divisions') });
-  if (divs.isLoading) return <Skeleton className="h-96" />;
-  const pending = divs.data.reduce((a, d) => a + d.pending_requests, 0);
+  // same queries the two request tabs use, so the tab counts cost no extra calls
+  const studentInbox = useQuery({ queryKey: ['mentor', 'inbox'], queryFn: () => api.get('/mentor/requests/inbox'), enabled: !!divs.data?.length });
+  const divisionInbox = useQuery({ queryKey: ['mentor', 'div-inbox'], queryFn: () => api.get('/mentor/division-requests/inbox'), enabled: !!divs.data?.length });
+  if (!divs.data) return <PageState title="My class" query={divs} />;
   return (
     <>
       <PageHeader title="My class" description="You are the class teacher of these divisions — only you (and the administrator) see their students' full details." />
       {!divs.data.length ? <EmptyState icon={Users} title="You are not a class teacher yet" hint="The administrator assigns class teachers in Timetable manager → Who teaches what." /> : (
         <>
-          <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'students', label: 'Students', icon: Users, count: divs.data.reduce((a, d) => a + d.students, 0) }, { value: 'requests', label: 'Information requests', icon: Inbox, count: pending || undefined }]} />
-          {tab === 'students' ? <Students divisions={divs.data} /> : <div className="space-y-6"><Requests /><div><h3 className="mb-2 text-sm font-semibold">Whole-division requests</h3><DivisionRequests /></div></div>}
+          <Tabs className="mb-4" value={tab} onChange={setTab} items={[
+            { value: 'students', label: 'Students', icon: Users, count: divs.data.reduce((a, d) => a + d.students, 0) },
+            { value: 'requests', label: 'Student requests', icon: Inbox, count: studentInbox.data?.length || undefined },
+            { value: 'divisions', label: 'Division requests', icon: Building2, count: divisionInbox.data?.length || undefined }]} />
+          {tab === 'students' ? <Students divisions={divs.data} /> : tab === 'requests' ? <Requests /> : <DivisionRequests />}
         </>
       )}
     </>

@@ -5,17 +5,18 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { EmptyState, PageHeader, Skeleton, Stat } from '@/components/ui/misc';
+import { EmptyState, PageHeader, Stat } from '@/components/ui/misc';
 import { PayslipDialog } from '@/components/payroll/PayslipDialog';
 import { RankBadge } from '@/components/payroll/StaffSalaries';
 import { fmtDate, fmtDateTime, money } from '@/lib/utils';
 import { monthLabel } from '@/lib/payroll';
+import { PageState } from '@/components/PageState';
 
 /** A professor sees only their own pay — the API has no way to ask for anyone else's. */
 export default function MySalary() {
   const q = useQuery({ queryKey: ['pay', 'me'], queryFn: () => api.get('/payroll/me') });
   const [view, setView] = useState(null);
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="My salary" query={q} />;
   const d = q.data; const s = d.structure;
   return (<>
     <PageHeader title="My salary" description={`Joined ${d.joiningDate ? fmtDate(d.joiningDate) : '—'} · ${d.yearsOfService} year${d.yearsOfService === 1 ? '' : 's'} of service · ${d.seniority}`} actions={<RankBadge rank={d.rank} />} />
@@ -28,7 +29,7 @@ export default function MySalary() {
       {!d.payslips.length ? <CardContent><EmptyState title="No payslips yet" /></CardContent> : (
         <ul className="divide-y">{d.payslips.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="font-medium">{monthLabel(p.month)}</p><p className="text-xs text-muted-foreground">{p.status === 'paid' ? `Paid ${fmtDateTime(p.paid_at)}` : 'Awaiting payment'}</p></div>
-            <div className="flex items-center gap-3"><span className="tabular font-semibold">{money(p.net)}</span><Badge tone={p.status === 'paid' ? 'success' : 'warning'}>{p.status}</Badge><Button size="sm" variant="outline" onClick={() => setView(p)}><Eye className="h-3.5 w-3.5" />View</Button></div></li>))}</ul>)}
+            <div className="flex items-center gap-3"><span className="tabular font-semibold">{money(p.net)}</span><Badge className="capitalize" tone={p.status === 'paid' ? 'success' : 'warning'}>{p.status}</Badge><Button size="sm" variant="outline" onClick={() => setView(p)}><Eye className="h-3.5 w-3.5" />View</Button></div></li>))}</ul>)}
     </Card>
     <PayslipDialog slip={view} onClose={() => setView(null)} />
   </>);

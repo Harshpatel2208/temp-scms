@@ -24,7 +24,7 @@ export const config = {
   env: env.NODE_ENV || 'development',
   isProd,
   isTest: env.NODE_ENV === 'test',
-  port: num(env.PORT, 4000),
+  port: num(env.PORT, 3000),
   workers: env.CLUSTER_WORKERS === 'max' ? 'max' : num(env.CLUSTER_WORKERS, 1),
   trustProxy: num(env.TRUST_PROXY, 0),
   corsOrigins: (env.CORS_ORIGINS || 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
@@ -76,7 +76,7 @@ export const config = {
     httpSms: { url: env.SMS_HTTP_URL || '', token: env.SMS_HTTP_TOKEN || '' },
     defaultCountryCode: env.SMS_DEFAULT_COUNTRY_CODE || '+91',
     includeTempPassword: env.NOTIFY_INCLUDE_TEMP_PASSWORD === '1',   // off by default: passwords are not emailed
-    appUrl: (env.APP_URL || 'http://localhost:4000').replace(/\/$/, ''),
+    appUrl: (env.APP_URL || 'http://localhost:3000').replace(/\/$/, ''),
     maxAttempts: num(env.OUTBOX_MAX_ATTEMPTS, 5),
   },
   ai: {

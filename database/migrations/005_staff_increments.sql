@@ -4,7 +4,7 @@ BEGIN;
 -- New login role for lab assistants (technical staff who are paid but do not teach).
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_role_check') THEN ALTER TABLE users DROP CONSTRAINT users_role_check; END IF;
-  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','professor','student','accountant','lab_assistant'));
+  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','professor','student','accountant','lab_assistant','parent'));
 END $$;
 
 ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS joining_date date NOT NULL DEFAULT current_date;  -- drives seniority & increments

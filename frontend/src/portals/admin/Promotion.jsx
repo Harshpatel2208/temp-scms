@@ -10,6 +10,8 @@ import { Field, Input, Select } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { fmtDateTime } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
+import { Tabs } from '@/components/ui/tabs';
 
 const PAGE = 25;
 
@@ -84,24 +86,32 @@ export default function Promotion() {
   const toast = useToast(); const qc = useQueryClient();
   const q = useQuery({ queryKey: ['promo', 'classes'], queryFn: () => api.get('/admin/promotion/classes') });
   const [deptId, setDeptId] = useState(''); const [sem, setSem] = useState(''); const [limit, setLimit] = useState(''); const [demote, setDemote] = useState(null);
+  const [tab, setTab] = useState('promote');
   const history = useQuery({ queryKey: ['promo', 'history', deptId], queryFn: () => api.get('/admin/promotion/history', deptId ? { deptId } : undefined) });
   useEffect(() => { if (q.data) setLimit(String(q.data.maxFailed)); }, [q.data?.maxFailed]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({ mutationFn: () => api.put('/admin/promotion/settings', { maxFailed: Number(limit) }), onSuccess: () => { toast.success('Rule saved'); qc.invalidateQueries({ queryKey: ['promo'] }); }, onError: (e) => toast.error(e.message) });
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="Promotion" query={q} />;
   const depts = [...new Map(q.data.classes.map((c) => [c.deptId, c.deptCode])).entries()];
   const sems = q.data.classes.filter((c) => c.deptId === Number(deptId));
   return (
     <>
       <PageHeader title="Promotion" description="When a class has finished its final exams and the results are published, choose it here and promote it." />
-      <Card className="mb-4"><CardContent className="flex flex-wrap items-end gap-4">
-        <Field label="Department"><Select className="w-40" value={deptId} onChange={(e) => { setDeptId(e.target.value); setSem(''); }}><option value="">Choose…</option>{depts.map(([id, code]) => <option key={id} value={id}>{code}</option>)}</Select></Field>
-        <Field label="Semester"><Select className="w-56" value={sem} disabled={!deptId} onChange={(e) => setSem(e.target.value)}><option value="">Choose…</option>{sems.map((c) => <option key={c.semester} value={c.semester}>Semester {c.semester} ({c.students} students)</option>)}</Select></Field>
-        <div className="ml-auto flex items-end gap-2"><Field label="Detain when failed subjects are more than"><Input type="number" min={0} max={20} className="w-28" value={limit} onChange={(e) => setLimit(e.target.value)} /></Field>
-          <Button variant="outline" loading={save.isPending} disabled={limit === '' || Number(limit) === q.data.maxFailed} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save rule</Button></div>
-      </CardContent></Card>
-      {deptId && sem ? <ClassList key={`${deptId}-${sem}`} deptId={Number(deptId)} semester={Number(sem)} onDemote={setDemote} /> : <EmptyState icon={GraduationCap} title="Choose a department and semester" />}
-      <Card className="mt-4">
-        <CardHeader><div><CardTitle>Recent decisions</CardTitle><CardDescription>Use Demote to reverse a promotion.</CardDescription></div></CardHeader>
+      <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'rule', label: '1. Promotion rule', icon: Save }, { value: 'promote', label: '2. Promote a class', icon: GraduationCap }, { value: 'history', label: '3. Recent decisions', icon: ArrowDownCircle }]} />
+      <div className={tab === 'rule' ? undefined : 'hidden'}>
+        <Card className="max-w-xl"><CardContent className="flex flex-wrap items-end gap-3">
+          <Field label="Detain when failed subjects are more than"><Input type="number" min={0} max={20} className="w-28" value={limit} onChange={(e) => setLimit(e.target.value)} /></Field>
+          <Button loading={save.isPending} disabled={limit === '' || Number(limit) === q.data.maxFailed} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save rule</Button>
+        </CardContent></Card>
+      </div>
+      <div className={tab === 'promote' ? undefined : 'hidden'}>
+        <div className="mb-4 flex flex-wrap items-end gap-4">
+          <Field label="Department"><Select className="w-40" value={deptId} onChange={(e) => { setDeptId(e.target.value); setSem(''); }}><option value="">Choose…</option>{depts.map(([id, code]) => <option key={id} value={id}>{code}</option>)}</Select></Field>
+          <Field label="Semester"><Select className="w-56" value={sem} disabled={!deptId} onChange={(e) => setSem(e.target.value)}><option value="">Choose…</option>{sems.map((c) => <option key={c.semester} value={c.semester}>Semester {c.semester} ({c.students} students)</option>)}</Select></Field>
+        </div>
+        {deptId && sem ? <ClassList key={`${deptId}-${sem}`} deptId={Number(deptId)} semester={Number(sem)} onDemote={setDemote} /> : <EmptyState icon={GraduationCap} title="Choose a department and semester" />}
+      </div>
+      {tab === 'history' && <Card>
+        <CardHeader><div><CardTitle>Recent decisions</CardTitle><CardDescription>Use Demote to reverse a promotion. Shows the department chosen in step 2, or all departments.</CardDescription></div></CardHeader>
         <CardContent>
           {!history.data?.length ? <p className="text-sm text-muted-foreground">Nothing yet.</p> : (
             <ul className="scroll-thin max-h-80 divide-y overflow-y-auto">
@@ -113,7 +123,7 @@ export default function Promotion() {
                 </li>))}
             </ul>)}
         </CardContent>
-      </Card>
+      </Card>}
       {demote && <DemoteDialog student={demote} onClose={() => setDemote(null)} />}
     </>
   );

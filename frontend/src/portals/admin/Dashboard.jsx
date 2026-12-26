@@ -1,21 +1,28 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Banknote, BookOpen, GraduationCap, UserCheck, Users, Clock } from 'lucide-react';
+import { Banknote, CalendarClock, GraduationCap, UserCheck, UserPlus, Users, Clock, TrendingUp } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useSite } from '@/context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PageHeader, Stat, Skeleton, EmptyState } from '@/components/ui/misc';
+import { PageHeader, Stat, EmptyState } from '@/components/ui/misc';
 import { Badge } from '@/components/ui/badge';
 import { fmtDateTime, money, num } from '@/lib/utils';
+import { Tabs } from '@/components/ui/tabs';
+import { PageState } from '@/components/PageState';
+
+const LINKS = [['/admin/users', 'Add or verify users', UserPlus], ['/admin/students', 'Students', GraduationCap], ['/admin/timetable', 'Timetable', CalendarClock], ['/admin/promotion', 'Promotion', TrendingUp]];
 
 const tip = { contentStyle: { borderRadius: 8, border: '1px solid rgb(var(--border))', background: 'rgb(var(--card))', fontSize: 12 } };
 
 export default function Dashboard() {
   const { site } = useSite();
-  const { data, isLoading } = useQuery({ queryKey: ['admin', 'analytics'], queryFn: () => api.get('/admin/analytics'), refetchInterval: 60_000 });
+  const [tab, setTab] = useState('pending');
+  const q = useQuery({ queryKey: ['admin', 'analytics'], queryFn: () => api.get('/admin/analytics'), refetchInterval: 60_000 });
+  const { data } = q;
   const P = site.theme.primary; const A = site.theme.accent;
-  if (isLoading) return <div className="space-y-4"><Skeleton className="h-8 w-48" /><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20" />)}</div><Skeleton className="h-72" /></div>;
+  if (!data) return <PageState title="Campus analytics" query={q} />;
   const { counts, byDept, attendanceTrend, fees, recentPayments, pendingUsers } = data;
   const pct = fees.billed ? Math.round((fees.collected / fees.billed) * 100) : 0;
   const feePie = [{ name: 'Collected', value: fees.collected }, { name: 'Outstanding', value: Math.max(fees.billed - fees.collected, 0) }];
@@ -30,8 +37,14 @@ export default function Dashboard() {
         <Stat label="Pending verification" value={num(counts.pending)} hint={`${counts.subjects} subjects offered`} icon={UserCheck} tone={counts.pending ? 'warning' : 'success'} />
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {LINKS.map(([to, label, Icon]) => <Link key={to} to={to} className="flex items-center gap-2.5 rounded-lg border bg-card px-4 py-3 text-sm font-medium hover:border-primary hover:text-primary"><Icon className="h-4 w-4" />{label}</Link>)}
+      </div>
+
+      <Tabs className="mb-4 mt-6" value={tab} onChange={setTab} items={[{ value: 'pending', label: 'Awaiting verification', count: pendingUsers.length || undefined }, { value: 'fees', label: 'Fees' }, { value: 'attendance', label: 'Attendance' }, { value: 'students', label: 'Departments' }]} />
+
+      {tab === 'attendance' && (
+        <Card>
           <CardHeader><div><CardTitle>Attendance — last 14 days</CardTitle><CardDescription>Share of students marked present (all subjects)</CardDescription></div></CardHeader>
           <CardContent className="h-64">
             {attendanceTrend.length === 0 ? <EmptyState title="No attendance recorded yet" /> : (
@@ -48,7 +61,10 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
+      )}
 
+      {tab === 'fees' && (
+        <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Fee status</CardTitle></CardHeader>
           <CardContent className="flex h-64 flex-col items-center justify-center">
@@ -63,9 +79,22 @@ export default function Dashboard() {
             <div className="flex gap-4 text-xs"><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: P }} />Collected</span><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: A }} />Outstanding</span></div>
           </CardContent>
         </Card>
-      </div>
+        <Card>
+          <CardHeader><CardTitle>Recent payments</CardTitle></CardHeader>
+          <ul className="divide-y">
+            {recentPayments.length === 0 && <li className="p-4 text-xs text-muted-foreground">No payments yet</li>}
+            {recentPayments.map((p) => (
+              <li key={p.receipt_no} className="flex items-center justify-between gap-2 px-4 py-2.5">
+                <div className="min-w-0"><p className="truncate text-sm font-medium">{p.full_name}</p><p className="text-[11px] text-muted-foreground">{p.receipt_no} · {fmtDateTime(p.created_at)}</p></div>
+                <div className="text-right"><p className="tabular text-sm font-semibold">{money(p.amount)}</p><Badge className="uppercase">{p.mode}</Badge></div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+        </div>
+      )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+      {tab === 'students' && (
         <Card>
           <CardHeader><CardTitle>Students by department</CardTitle></CardHeader>
           <CardContent className="h-56">
@@ -80,20 +109,9 @@ export default function Dashboard() {
             </ResponsiveContainer>
           </CardContent>
         </Card>
+      )}
 
-        <Card>
-          <CardHeader><CardTitle>Recent payments</CardTitle></CardHeader>
-          <ul className="divide-y">
-            {recentPayments.length === 0 && <li className="p-4 text-xs text-muted-foreground">No payments yet</li>}
-            {recentPayments.map((p) => (
-              <li key={p.receipt_no} className="flex items-center justify-between gap-2 px-4 py-2.5">
-                <div className="min-w-0"><p className="truncate text-sm font-medium">{p.full_name}</p><p className="text-[11px] text-muted-foreground">{p.receipt_no} · {fmtDateTime(p.created_at)}</p></div>
-                <div className="text-right"><p className="tabular text-sm font-semibold">{money(p.amount)}</p><Badge className="uppercase">{p.mode}</Badge></div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
+      {tab === 'pending' && (
         <Card>
           <CardHeader><div><CardTitle>Awaiting verification</CardTitle><CardDescription>New accounts cannot sign in until verified</CardDescription></div></CardHeader>
           <ul className="divide-y">
@@ -107,7 +125,7 @@ export default function Dashboard() {
           </ul>
           {pendingUsers.length > 0 && <div className="border-t p-3 text-center"><Link to="/admin/users?status=pending" className="text-xs font-medium text-primary hover:underline">Review all →</Link></div>}
         </Card>
-      </div>
+      )}
     </>
   );
 }

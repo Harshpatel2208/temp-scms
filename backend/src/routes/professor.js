@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { query, withTransaction, audit } from '../db.js';
-import { asyncHandler, badRequest, today } from '../utils.js';
+import { asyncHandler, badRequest, notFound, today } from '../utils.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole, assertSubjectAccess, assertExamAccess, requireDivision, classRoster } from '../middleware/rbac.js';
 import { userLimiter } from '../middleware/limits.js';
@@ -14,6 +14,36 @@ const r = Router();
 r.use(authenticate(), requireRole('professor', 'admin'), userLimiter);
 
 const ymd = (d) => new Date(d).toISOString().slice(0, 10);
+
+async function practicalBatch(c, subjectId, divisionId, batchId) {
+  const batch = (await c.query(`SELECT b.id,b.batch_number AS number,
+      CASE WHEN s.kind='elective' THEN 'E'||s.id||'-'||b.batch_number ELSE s.semester::text||dv.name||b.batch_number END AS "batchKey"
+    FROM practical_batches b JOIN subjects s ON s.id=$1 LEFT JOIN divisions dv ON dv.id=$3
+    WHERE b.id=$2 AND ((b.subject_id IS NULL AND b.division_id=$3 AND s.kind='core')
+      OR (b.subject_id=s.id AND b.division_id IS NULL AND s.kind='elective'))`, [subjectId,batchId,divisionId])).rows[0];
+  if (!batch) throw notFound('Practical batch not found');
+  return batch;
+}
+async function practicalRoster(c, batchId) {
+  return (await c.query(`SELECT u.id,u.full_name,sp.enrollment_no,sp.division_id,dv.name AS division_name
+    FROM practical_batch_students m JOIN student_profiles sp ON sp.user_id=m.student_id
+    JOIN users u ON u.id=sp.user_id LEFT JOIN divisions dv ON dv.id=sp.division_id
+    WHERE m.batch_id=$1 AND u.status='active' ORDER BY sp.enrollment_no`, [batchId])).rows;
+}
+
+r.get('/subjects/:id/batches', validate({ params:idParam, query:z.object({divisionId:z.coerce.number().int().positive().optional()}) }), asyncHandler(async (req,res) => {
+  const subject = await assertSubjectAccess(req.user,req.params.id,req.query.divisionId);
+  const divisionId = requireDivision(subject);
+  const { rows } = await query(`SELECT b.id,b.batch_number AS "number",dv.name AS division,
+      CASE WHEN s.kind='elective' THEN 'E'||s.id||'-'||b.batch_number ELSE s.semester::text||dv.name||b.batch_number END AS "batchKey",
+      count(m.student_id)::int AS students
+    FROM practical_batches b LEFT JOIN divisions dv ON dv.id=b.division_id
+    LEFT JOIN practical_batch_students m ON m.batch_id=b.id JOIN subjects s ON s.id=$1
+    WHERE s.lab_hours>0 AND ((s.kind='core' AND b.subject_id IS NULL AND b.division_id=$2)
+      OR (s.kind='elective' AND b.subject_id=s.id AND b.division_id IS NULL))
+    GROUP BY b.id,dv.name ORDER BY b.batch_number`, [req.params.id,divisionId]);
+  res.json(rows);
+}));
 
 /** One entry per (subject, division) the professor teaches — divisionId is null for subjects whose class has no divisions yet. */
 r.get('/subjects', asyncHandler(async (req, res) => {
@@ -31,8 +61,12 @@ r.get('/subjects', asyncHandler(async (req, res) => {
   res.json(rows);
 }));
 
-r.get('/subjects/:id/students', validate({ params: idParam, query: z.object({ divisionId: z.coerce.number().int().positive().optional() }) }), asyncHandler(async (req, res) => {
+r.get('/subjects/:id/students', validate({ params: idParam, query: z.object({ divisionId: z.coerce.number().int().positive().optional(), batchId:z.coerce.number().int().positive().optional() }) }), asyncHandler(async (req, res) => {
   const subject = await assertSubjectAccess(req.user, req.params.id, req.query.divisionId);
+  if (req.query.batchId) {
+    const batch = await practicalBatch({query},req.params.id,requireDivision(subject),req.query.batchId);
+    return res.json(await practicalRoster({query},batch.id));
+  }
   res.json(await classRoster({ query }, subject));
 }));
 
@@ -40,13 +74,14 @@ r.get('/subjects/:id/students', validate({ params: idParam, query: z.object({ di
 r.get(
   '/subjects/:id/attendance',
   requireModule('professor', 'attendance'),
-  validate({ params: idParam, query: z.object({ date: dateStr, slot: z.coerce.number().int().min(1).max(12).default(1), divisionId: z.coerce.number().int().positive().optional() }) }),
+  validate({ params: idParam, query: z.object({ date: dateStr, slot: z.coerce.number().int().min(1).max(12).default(1), divisionId: z.coerce.number().int().positive().optional(), batchId:z.coerce.number().int().positive().optional() }) }),
   asyncHandler(async (req, res) => {
     const subject = await assertSubjectAccess(req.user, req.params.id, req.query.divisionId);
     const divisionId = requireDivision(subject);
+    const batch = req.query.batchId ? await practicalBatch({query},req.params.id,divisionId,req.query.batchId) : null;
     const { rows } = await query(
       `SELECT r.student_id, r.status FROM attendance_sessions s JOIN attendance_records r ON r.session_id=s.id
-        WHERE s.subject_id=$1 AND s.session_date=$2 AND s.slot=$3 AND s.division_id IS NOT DISTINCT FROM $4`, [req.params.id, req.query.date, req.query.slot, divisionId]);
+        WHERE s.subject_id=$1 AND s.session_date=$2 AND s.slot=$3 AND s.division_id IS NOT DISTINCT FROM $4 AND s.batch_key IS NOT DISTINCT FROM $5`, [req.params.id, req.query.date, req.query.slot, divisionId, batch?.batchKey ?? null]);
     res.json({ submitted: rows.length > 0, records: rows });
   }),
 );
@@ -59,6 +94,7 @@ r.post(
     body: strictObj({
       subjectId: z.number().int().positive(),
       divisionId: z.number().int().positive().optional(),
+      batchId: z.number().int().positive().optional(),
       date: dateStr,
       slot: z.number().int().min(1).max(12).default(1),
       records: z.array(z.object({ studentId: z.string().uuid(), status: z.enum(['P', 'A', 'L']) }).strict()).min(1).max(500),
@@ -78,7 +114,9 @@ r.post(
 
     const result = await withTransaction(async (c) => {
       // The class roster is derived server-side; client ids are only accepted if they belong to it.
-      const roster = await classRoster(c, { ...subject, scopeIds: divisionId ? [divisionId] : null });
+      const batch = req.body.batchId ? await practicalBatch(c,subjectId,divisionId,req.body.batchId) : null;
+      const roster = req.body.batchId ? await practicalRoster(c,batch.id)
+        : await classRoster(c, { ...subject, scopeIds: divisionId ? [divisionId] : null });
       const allowed = new Set(roster.map((x) => x.id));
       const ids = records.map((x) => x.studentId);
       if (new Set(ids).size !== ids.length) throw badRequest('Duplicate student in submission');
@@ -86,9 +124,9 @@ r.post(
       if (ids.length !== allowed.size) throw badRequest(`Mark every student in the class (${allowed.size} expected, ${ids.length} received)`);
 
       const { rows: sess } = await c.query(
-        `INSERT INTO attendance_sessions (subject_id, professor_id, session_date, slot, division_id) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (subject_id, (COALESCE(division_id, 0)), session_date, slot) DO UPDATE SET professor_id = EXCLUDED.professor_id
-         RETURNING id`, [subjectId, req.user.id, date, slot, divisionId]);
+        `INSERT INTO attendance_sessions (subject_id, professor_id, session_date, slot, division_id,batch_key) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (subject_id, (COALESCE(division_id, 0)), session_date, slot, (COALESCE(batch_key,''))) DO UPDATE SET professor_id = EXCLUDED.professor_id
+         RETURNING id`, [subjectId, req.user.id, date, slot, divisionId, batch?.batchKey ?? null]);
       await c.query(
         `INSERT INTO attendance_records (session_id, student_id, status)
          SELECT $1, s, st FROM unnest($2::uuid[], $3::text[]) AS t(s, st)

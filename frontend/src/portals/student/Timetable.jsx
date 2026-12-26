@@ -1,19 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { CalendarClock, DoorOpen, Printer, UserRound } from 'lucide-react';
+import { Building2, CalendarClock, DoorOpen, Printer, UserRound } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
+import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { TimetableGrid } from '@/components/TimetableGrid';
 import { WEEKDAYS } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 export default function Timetable() {
   const q = useQuery({ queryKey: ['tt', 'me'], queryFn: () => api.get('/timetable/me') });
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="My timetable" query={q} />;
   const { division, slots, periods, config } = q.data;
   if (!division) return <><PageHeader title="My timetable" /><EmptyState icon={CalendarClock} title="You are not in a division yet" hint="Your administrator will assign you to a division (A, B…) — your timetable appears here right after." /></>;
-  if (!slots.length) return <><PageHeader title="My timetable" description={`Division ${division.label}`} /><EmptyState icon={CalendarClock} title="Timetable not published yet" hint="It will show up here as soon as it is generated." /></>;
+  if (!slots.length) return <><PageHeader title="My timetable" description={`Division ${division.label}`} actions={division.fixedClassroomName && <Badge tone="primary" className="px-3 py-1.5"><Building2 className="h-3.5 w-3.5" />Fixed classroom · {division.fixedClassroomName}</Badge>} /><EmptyState icon={CalendarClock} title="Timetable not published yet" hint="It will show up here as soon as it is generated." /></>;
 
   // next class from "now"
   const now = new Date(); const nowMin = now.getHours() * 60 + now.getMinutes(); const today = now.getDay();
@@ -25,7 +26,7 @@ export default function Timetable() {
 
   return (
     <>
-      <PageHeader title="My timetable" description={`Division ${division.label} · weekly schedule`} actions={<Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button>} />
+      <PageHeader title="My timetable" description={`Division ${division.label} · weekly schedule`} actions={<div className="flex flex-wrap items-center justify-end gap-2">{division.fixedClassroomName && <Badge tone="primary" className="px-3 py-1.5"><Building2 className="h-3.5 w-3.5" />Fixed classroom · {division.fixedClassroomName}</Badge>}<Button onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button></div>} />
       {upcoming && (
         <Card className="mb-4 border-primary/30 bg-primary/5"><CardContent className="flex flex-wrap items-center gap-x-6 gap-y-1">
           <Badge tone="primary">{upcoming.delta < 90 ? 'Up next' : 'Next class'}</Badge>

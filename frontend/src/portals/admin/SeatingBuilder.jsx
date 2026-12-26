@@ -49,6 +49,7 @@ export default function SeatingBuilder() {
   const [auto, setAuto] = useState(false);
   const [pickHalls, setPickHalls] = useState([]);
   const [spread, setSpread] = useState(true);
+  const [step, setStep] = useState('seats');
 
   const upcoming = (exams.data || []).filter((e) => e.kind === 'endsem' || new Date(e.exam_date) >= new Date(Date.now() - 864e5));
   useEffect(() => { if (!examId && upcoming[0]) setExamId(String(upcoming[0].id)); }, [upcoming, examId]);
@@ -84,17 +85,18 @@ export default function SeatingBuilder() {
   return (
     <>
       <PageHeader title="Interactive seating builder" description="Auto-allocate with anti-copying gaps, then click one seat and another to move or swap students."
-        actions={<>
-          <Select value={examId} onChange={(e) => setExamId(e.target.value)} className="w-72" aria-label="Exam">
-            <option value="">Select exam…</option>{(exams.data || []).map((e) => <option key={e.id} value={e.id}>{e.dept_code} S{e.semester} · {e.subject_code} · {e.name} · {fmtDate(e.exam_date)}</option>)}
-          </Select>
-          <Button disabled={!examId} onClick={() => { setPickHalls(usedHalls.map((h) => String(h.id))); setAuto(true); }}><Shuffle className="h-4 w-4" />Auto-allocate</Button>
-        </>} />
+        actions={<Button disabled={!examId} onClick={() => { setStep('seats'); setPickHalls(usedHalls.map((h) => String(h.id))); setAuto(true); }}><Shuffle className="h-4 w-4" />Auto-allocate</Button>} />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Select value={examId} onChange={(e) => setExamId(e.target.value)} className="w-80" aria-label="Exam">
+          <option value="">Select exam…</option>{(exams.data || []).map((e) => <option key={e.id} value={e.id}>{e.dept_code} S{e.semester} · {e.subject_code} · {e.name} · {fmtDate(e.exam_date)}</option>)}
+        </Select>
+        <Tabs value={step} onChange={setStep} items={[{ value: 'seats', label: '1. Seat students', icon: Armchair }, { value: 'duty', label: '2. Invigilators', icon: ShieldCheck }]} />
+      </div>
       {!examId ? <EmptyState icon={Armchair} title="Choose an exam to begin" />
         : seating.isLoading || !d ? <Skeleton className="h-96" />
         : (
-          <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
-            <Card>
+          <>
+            {step === 'seats' && <Card>
               <CardHeader>
                 <div><CardTitle>{exam.subject_name} — {exam.name}</CardTitle><CardDescription>{exam.dept_code} · Semester {exam.semester} · {fmtDate(exam.exam_date)}</CardDescription></div>
                 <div className="flex items-center gap-2"><Badge tone={placed === d.cohortSize ? 'success' : 'warning'}><Users className="h-3 w-3" />{placed}/{d.cohortSize} seated</Badge></div>
@@ -104,8 +106,8 @@ export default function SeatingBuilder() {
                 {hall && <HallGrid hall={hall} seats={d.seats} selected={sel} onPick={onPick} />}
                 <p className="text-xs text-muted-foreground">{sel ? 'Now click the destination seat (empty = move, occupied = swap). Click the same seat to cancel.' : 'Click an occupied seat to pick it up. Numbers show the last 4 digits of the enrollment number.'}</p>
               </CardContent>
-            </Card>
-            <Card className="self-start">
+            </Card>}
+            {step === 'duty' && <Card className="max-w-xl">
               <CardHeader><div><CardTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" />Invigilation duty</CardTitle><CardDescription>Professors see their hall map on their portal</CardDescription></div></CardHeader>
               <CardContent className="space-y-4">
                 {(usedHalls.length ? usedHalls : d.halls.slice(0, 1)).map((h) => (
@@ -119,8 +121,8 @@ export default function SeatingBuilder() {
                   </div>
                 ))}
               </CardContent>
-            </Card>
-          </div>
+            </Card>}
+          </>
         )}
 
       <Dialog open={auto} onClose={() => setAuto(false)} title="Auto-allocate seats" description="Replaces the current plan for this exam. Departments are interleaved so neighbours differ."

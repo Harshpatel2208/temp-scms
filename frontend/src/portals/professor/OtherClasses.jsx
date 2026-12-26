@@ -4,12 +4,12 @@ import { Eye, Hourglass, Send, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { DataTable } from '@/components/ui/data-table';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Textarea } from '@/components/ui/form';
-import { PageHeader } from '@/components/ui/misc';
+import { EmptyState, ErrorBox, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { StudentInfoDialog } from '@/components/StudentInfoDialog';
 import { fmtDateTime } from '@/lib/utils';
@@ -65,7 +65,7 @@ export default function OtherClasses() {
   const cols = useMemo(() => [
     { header: 'Division', id: 'div', accessorFn: (d) => `${d.dept_code} S${d.semester} ${d.name}`, cell: ({ row: { original: d } }) => <div><p className="font-medium">{d.dept_code} · Semester {d.semester} · Division {d.name}</p><p className="text-xs text-muted-foreground">{d.students} students</p></div> },
     { header: 'Class teacher', accessorKey: 'mentor_name', cell: ({ getValue }) => getValue() || '—' },
-    { header: 'Your access', id: 'st', enableSorting: false, cell: ({ row: { original: d } }) => !d.request ? <span className="text-muted-foreground">—</span> : d.request.status === 'pending' ? <Badge tone="warning"><Hourglass className="h-3 w-3" />waiting for approval</Badge> : <Badge tone="success">until {fmtDateTime(d.request.expiresAt)}</Badge> },
+    { header: 'Your access', id: 'st', enableSorting: false, cell: ({ row: { original: d } }) => !d.request ? <span className="text-muted-foreground">—</span> : d.request.status === 'pending' ? <Badge tone="warning"><Hourglass className="h-3 w-3" />Waiting for approval</Badge> : <Badge tone="success">Until {fmtDateTime(d.request.expiresAt)}</Badge> },
     { id: 'a', header: '', enableSorting: false, meta: { className: 'text-right' }, cell: ({ row: { original: d } }) => d.request?.status === 'approved'
       ? <Button size="sm" variant="soft" onClick={() => setView(d)}><Users className="h-3.5 w-3.5" />View students</Button>
       : <Button size="sm" variant="outline" disabled={d.request?.status === 'pending' || !d.mentor_id} onClick={() => setAsk(d)}><Send className="h-3.5 w-3.5" />Request access</Button> },
@@ -78,16 +78,15 @@ export default function OtherClasses() {
         <DataTable columns={cols} data={dir.data} loading={dir.isLoading} pageSize={15} searchPlaceholder="Find division or class teacher…" />
       ) : (
         <Card>
-          <CardHeader><div><CardTitle>My requests</CardTitle><CardDescription>Newest first.</CardDescription></div></CardHeader>
           <CardContent>
-            {!mine.data?.length ? <p className="text-sm text-muted-foreground">You have not asked for anything yet.</p> : (
+            {mine.isError ? <ErrorBox error={mine.error} /> : !mine.data ? <Skeleton className="h-24" /> : !mine.data.length ? <EmptyState icon={Send} title="You have not asked for anything yet" /> : (
               <ul className="divide-y">
                 {mine.data.map((r) => (
                   <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
                     <div><p className="text-sm font-medium">{r.dept_code} S{r.semester}-{r.division_name} <span className="font-normal text-muted-foreground">· {r.mentor_name}</span></p>
                       <p className="text-xs text-muted-foreground">{r.fields.length ? r.fields.map((f) => LABEL[f]).join(', ') : 'Names & attendance only'} · {fmtDateTime(r.created_at)}</p>
                       {r.decision_note && <p className="mt-1 text-xs">“{r.decision_note}”</p>}</div>
-                    <div className="text-right"><StatusBadge value={r.status} />{r.status === 'approved' && <p className="mt-1 text-[11px] text-muted-foreground">until {fmtDateTime(r.expires_at)}</p>}</div>
+                    <div className="text-right"><StatusBadge value={r.status}><span className="capitalize">{r.status}</span></StatusBadge>{r.status === 'approved' && <p className="mt-1 text-[11px] text-muted-foreground">until {fmtDateTime(r.expires_at)}</p>}</div>
                   </li>
                 ))}
               </ul>

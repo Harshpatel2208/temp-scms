@@ -9,8 +9,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input } from '@/components/ui/form';
-import { KeyValue, PageHeader, Skeleton } from '@/components/ui/misc';
+import { KeyValue, PageHeader } from '@/components/ui/misc';
 import { fmtDate, initials } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 export default function DigitalId() {
   const { site } = useSite();
@@ -20,16 +21,15 @@ export default function DigitalId() {
   const [edit, setEdit] = useState(false); const [f, setF] = useState({});
   const upd = useMutation({ mutationFn: () => api.patch('/student/profile', Object.fromEntries(Object.entries(f).filter(([, v]) => v))), onSuccess: () => { toast.success('Profile updated'); setEdit(false); qc.invalidateQueries({ queryKey: ['stu', 'profile'] }); }, onError: (e) => toast.error(e.message, e.details?.map((d) => d.path).join(', ')) });
   const photo = useMutation({ mutationFn: (file) => api.upload('/student/profile/photo', file), onSuccess: () => { toast.success('Photo updated'); qc.invalidateQueries({ queryKey: ['stu', 'profile'] }); }, onError: toast.error });
-  if (q.isLoading) return <Skeleton className="h-96" />;
+  if (!q.data) return <PageState title="My digital ID" query={q} />;
   const p = q.data; const b = site.branding;
 
   return (
     <>
-      <PageHeader title="My digital ID" description="Your verified student profile." actions={<Button variant="outline" onClick={() => { setF({ phone: p.phone || '', address: p.address || '', guardianName: p.guardian_name || '', guardianPhone: p.guardian_phone || '' }); setEdit(true); }}><Pencil className="h-4 w-4" />Edit contact details</Button>} />
-      <div className="grid gap-5 lg:grid-cols-[380px_1fr]">
+      <PageHeader title="My digital ID" description="Your verified student profile." actions={<Button onClick={() => { setF({ phone: p.phone || '', address: p.address || '', guardianName: p.guardian_name || '', guardianPhone: p.guardian_phone || '' }); setEdit(true); }}><Pencil className="h-4 w-4" />Edit contact details</Button>} />
+      <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
         <div className="overflow-hidden rounded-2xl border bg-card shadow-card">
           <div className="relative bg-primary px-5 pb-12 pt-5 text-primary-foreground">
-            <div aria-hidden className="absolute inset-0 opacity-30" style={{ background: 'radial-gradient(300px 160px at 100% 0%, rgb(var(--accent) / .7), transparent 60%)' }} />
             <div className="relative flex items-center gap-2.5">
               {b.logoUrl ? <img src={b.logoUrl} alt="" className="h-9 w-9 rounded bg-white/90 object-contain p-0.5" /> : <div className="grid h-9 w-9 place-items-center rounded-lg bg-accent text-accent-foreground"><GraduationCap className="h-5 w-5" /></div>}
               <div className="leading-tight"><p className="text-sm font-semibold">{b.collegeName}</p><p className="text-[10px] uppercase tracking-widest opacity-80">Student identity card</p></div>

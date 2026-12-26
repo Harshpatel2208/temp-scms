@@ -51,6 +51,7 @@ CREATE TABLE cabins (
 CREATE TABLE professor_profiles (
   user_id     uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   dept_id     integer NOT NULL REFERENCES departments(id),
+  is_hod      boolean NOT NULL DEFAULT false,
   designation text,
   cabin_id    integer REFERENCES cabins(id) ON DELETE SET NULL
 );
@@ -2268,4 +2269,229 @@ FROM student_profiles sp JOIN departments d ON d.id = sp.dept_id AND d.code = 'C
 JOIN divisions dv ON dv.id = sp.division_id CROSS JOIN generate_series(1, 6) g
 ON CONFLICT DO NOTHING;
 
+COMMIT;
+
+-- Timetable metadata. Preserve existing schedules and subject records.
+BEGIN;
+ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS weekly_workload_hours integer NOT NULL DEFAULT 18 CHECK (weekly_workload_hours >= 0);
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS lecture_hours integer CHECK (lecture_hours >= 1);
+UPDATE subjects SET lecture_hours = GREATEST(1, weekly_periods) WHERE lecture_hours IS NULL;
+ALTER TABLE subjects ALTER COLUMN lecture_hours SET DEFAULT 3;
+ALTER TABLE subjects ALTER COLUMN lecture_hours SET NOT NULL;
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS lab_hours integer NOT NULL DEFAULT 0 CHECK (lab_hours >= 0 AND lab_hours % 2 = 0);
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS lab_type text;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS room_type text NOT NULL DEFAULT 'CLASSROOM' CHECK (room_type IN ('CLASSROOM','COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB'));
+ALTER TABLE rooms ALTER COLUMN capacity SET DEFAULT 35;
+ALTER TABLE divisions ADD COLUMN IF NOT EXISTS fixed_classroom_id integer REFERENCES rooms(id) ON DELETE SET NULL;
+COMMIT;
+
+-- Practical sessions occupy two period rows, with one shared session identifier.
+BEGIN;
+ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS session_type text NOT NULL DEFAULT 'theory' CHECK (session_type IN ('theory','lab'));
+ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS batch_key text;
+ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS session_id uuid;
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS practical_batch_count integer NOT NULL DEFAULT 3 CHECK (practical_batch_count BETWEEN 1 AND 3);
+ALTER TABLE timetable_slots DROP CONSTRAINT IF EXISTS slots_division_uq;
+CREATE UNIQUE INDEX IF NOT EXISTS slots_theory_division_uq ON timetable_slots(division_id,weekday,period) WHERE session_type='theory';
+CREATE UNIQUE INDEX IF NOT EXISTS slots_batch_uq ON timetable_slots(division_id,batch_key,weekday,period) WHERE session_type='lab';
+CREATE INDEX IF NOT EXISTS slots_session_idx ON timetable_slots(session_id) WHERE session_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS lab_subjects (
+  room_id integer NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  PRIMARY KEY(room_id,subject_id)
+);
+CREATE TABLE IF NOT EXISTS practical_batches (
+  id serial PRIMARY KEY,
+  division_id integer NOT NULL REFERENCES divisions(id) ON DELETE CASCADE,
+  subject_id integer REFERENCES subjects(id) ON DELETE CASCADE,
+  batch_number integer NOT NULL CHECK (batch_number BETWEEN 1 AND 3)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS practical_batch_uq ON practical_batches(division_id,COALESCE(subject_id,0),batch_number);
+CREATE TABLE IF NOT EXISTS practical_batch_students (
+  batch_id integer NOT NULL REFERENCES practical_batches(id) ON DELETE CASCADE,
+  student_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY(batch_id,student_id)
+);
+COMMIT;
+
+BEGIN;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS room_code text;
+UPDATE rooms SET room_code=name WHERE room_code IS NULL;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS is_available boolean NOT NULL DEFAULT true;
+CREATE UNIQUE INDEX IF NOT EXISTS rooms_code_uq ON rooms(room_code) WHERE room_code IS NOT NULL;
+COMMIT;
+
+BEGIN;
+-- Rebuild only regular memberships; student division assignments remain unchanged.
+CREATE OR REPLACE FUNCTION refresh_regular_practical_batches(did integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF did IS NULL OR NOT EXISTS (SELECT 1 FROM divisions WHERE id=did) THEN RETURN; END IF;
+  INSERT INTO practical_batches(division_id,subject_id,batch_number)
+    SELECT did,NULL,n FROM generate_series(1,3) n
+    ON CONFLICT DO NOTHING;
+  DELETE FROM practical_batch_students m USING practical_batches b
+    WHERE m.batch_id=b.id AND b.division_id=did AND b.subject_id IS NULL;
+  INSERT INTO practical_batch_students(batch_id,student_id)
+    SELECT b.id,x.user_id FROM (
+      SELECT user_id,ntile(3) OVER (ORDER BY enrollment_no,user_id) AS n
+      FROM student_profiles WHERE division_id=did
+    ) x JOIN practical_batches b ON b.division_id=did AND b.subject_id IS NULL AND b.batch_number=x.n;
+END $$;
+CREATE OR REPLACE FUNCTION refresh_practical_batches_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE did integer;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    FOR did IN SELECT DISTINCT division_id FROM new_rows WHERE division_id IS NOT NULL LOOP
+      PERFORM refresh_regular_practical_batches(did);
+    END LOOP;
+  ELSIF TG_OP='DELETE' THEN
+    FOR did IN SELECT DISTINCT division_id FROM old_rows WHERE division_id IS NOT NULL LOOP
+      PERFORM refresh_regular_practical_batches(did);
+    END LOOP;
+  ELSE
+    FOR did IN
+      SELECT division_id FROM (
+        SELECT o.division_id FROM old_rows o JOIN new_rows n USING(user_id) WHERE o.division_id IS DISTINCT FROM n.division_id
+        UNION SELECT n.division_id FROM old_rows o JOIN new_rows n USING(user_id) WHERE o.division_id IS DISTINCT FROM n.division_id
+      ) d WHERE division_id IS NOT NULL
+    LOOP PERFORM refresh_regular_practical_batches(did); END LOOP;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS practical_batches_insert ON student_profiles;
+DROP TRIGGER IF EXISTS practical_batches_update ON student_profiles;
+DROP TRIGGER IF EXISTS practical_batches_delete ON student_profiles;
+CREATE TRIGGER practical_batches_insert AFTER INSERT ON student_profiles REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_practical_batches_trigger();
+CREATE TRIGGER practical_batches_update AFTER UPDATE ON student_profiles REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_practical_batches_trigger();
+CREATE TRIGGER practical_batches_delete AFTER DELETE ON student_profiles REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_practical_batches_trigger();
+SELECT refresh_regular_practical_batches(id) FROM divisions;
+COMMIT;
+
+BEGIN;
+ALTER TABLE practical_batches ALTER COLUMN division_id DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS elective_practical_batch_uq
+  ON practical_batches(subject_id,batch_number) WHERE division_id IS NULL AND subject_id IS NOT NULL;
+CREATE OR REPLACE FUNCTION refresh_elective_practical_batches(sid integer) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE n integer;
+BEGIN
+  SELECT practical_batch_count INTO n FROM subjects WHERE id=sid AND kind='elective' AND lab_hours>0;
+  IF n IS NULL THEN
+    DELETE FROM practical_batches WHERE subject_id=sid AND division_id IS NULL;
+    RETURN;
+  END IF;
+  INSERT INTO practical_batches(division_id,subject_id,batch_number)
+    SELECT NULL,sid,g FROM generate_series(1,n) g ON CONFLICT DO NOTHING;
+  DELETE FROM practical_batches WHERE subject_id=sid AND division_id IS NULL AND batch_number>n;
+  DELETE FROM practical_batch_students m USING practical_batches b
+    WHERE m.batch_id=b.id AND b.subject_id=sid AND b.division_id IS NULL;
+  INSERT INTO practical_batch_students(batch_id,student_id)
+    SELECT b.id,x.student_id FROM (
+      SELECT student_id,ntile(n) OVER (ORDER BY student_id) AS batch_number
+      FROM registrations WHERE subject_id=sid AND status='registered'
+    ) x JOIN practical_batches b ON b.subject_id=sid AND b.division_id IS NULL AND b.batch_number=x.batch_number;
+END $$;
+CREATE OR REPLACE FUNCTION refresh_elective_batches_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE sid integer;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    FOR sid IN SELECT DISTINCT subject_id FROM new_rows LOOP PERFORM refresh_elective_practical_batches(sid); END LOOP;
+  ELSIF TG_OP='DELETE' THEN
+    FOR sid IN SELECT DISTINCT subject_id FROM old_rows LOOP PERFORM refresh_elective_practical_batches(sid); END LOOP;
+  ELSE
+    FOR sid IN SELECT subject_id FROM old_rows UNION SELECT subject_id FROM new_rows LOOP
+      PERFORM refresh_elective_practical_batches(sid);
+    END LOOP;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS elective_batches_insert ON registrations;
+DROP TRIGGER IF EXISTS elective_batches_update ON registrations;
+DROP TRIGGER IF EXISTS elective_batches_delete ON registrations;
+CREATE TRIGGER elective_batches_insert AFTER INSERT ON registrations REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_elective_batches_registration();
+CREATE TRIGGER elective_batches_update AFTER UPDATE ON registrations REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_elective_batches_registration();
+CREATE TRIGGER elective_batches_delete AFTER DELETE ON registrations REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_elective_batches_registration();
+CREATE OR REPLACE FUNCTION refresh_elective_batches_subject() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_elective_practical_batches(NEW.id);
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS elective_batches_subject ON subjects;
+CREATE TRIGGER elective_batches_subject AFTER UPDATE OF practical_batch_count,lab_hours,kind ON subjects
+  FOR EACH ROW EXECUTE FUNCTION refresh_elective_batches_subject();
+SELECT refresh_elective_practical_batches(id) FROM subjects WHERE kind='elective' AND lab_hours>0;
+COMMIT;
+
+BEGIN;
+ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS batch_key text;
+DROP INDEX IF EXISTS attendance_sessions_uq;
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_sessions_batch_uq
+  ON attendance_sessions(subject_id,COALESCE(division_id,0),session_date,slot,COALESCE(batch_key,''));
+COMMIT;
+
+BEGIN;
+ALTER TABLE timetable_slots DROP CONSTRAINT IF EXISTS slots_session_shape;
+ALTER TABLE timetable_slots ADD CONSTRAINT slots_session_shape CHECK (
+  (session_type='theory' AND batch_key IS NULL AND session_id IS NULL)
+  OR (session_type='lab' AND batch_key IS NOT NULL AND session_id IS NOT NULL)
+);
+CREATE OR REPLACE FUNCTION check_timetable_division_overlap() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('timetable'));
+  IF EXISTS (
+    SELECT 1 FROM timetable_slots t
+    WHERE t.id<>NEW.id AND t.division_id=NEW.division_id AND t.weekday=NEW.weekday AND t.period=NEW.period
+      AND (t.session_type='theory' OR NEW.session_type='theory' OR t.batch_key=NEW.batch_key)
+  ) THEN
+    RAISE EXCEPTION 'Division or practical batch already scheduled in this period' USING ERRCODE='23505', CONSTRAINT='slots_batch_overlap';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS timetable_division_overlap ON timetable_slots;
+CREATE TRIGGER timetable_division_overlap BEFORE INSERT OR UPDATE OF division_id,weekday,period,session_type,batch_key
+  ON timetable_slots FOR EACH ROW EXECUTE FUNCTION check_timetable_division_overlap();
+CREATE INDEX IF NOT EXISTS timetable_day_period_idx ON timetable_slots(weekday,period);
+COMMIT;
+
+BEGIN;
+ALTER TABLE timetable_slots ADD COLUMN IF NOT EXISTS batch_id integer;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='slots_batch_id_fk' AND conrelid='timetable_slots'::regclass) THEN
+    ALTER TABLE timetable_slots ADD CONSTRAINT slots_batch_id_fk FOREIGN KEY (batch_id) REFERENCES practical_batches(id) ON DELETE RESTRICT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='slots_batch_id_shape' AND conrelid='timetable_slots'::regclass) THEN
+    ALTER TABLE timetable_slots ADD CONSTRAINT slots_batch_id_shape CHECK ((session_type='theory' AND batch_id IS NULL) OR (session_type='lab' AND batch_id IS NOT NULL)) NOT VALID;
+  END IF;
+END $$;
+UPDATE timetable_slots t SET batch_id=b.id FROM divisions d,practical_batches b
+ WHERE t.session_type='lab' AND t.division_id=d.id AND b.division_id=t.division_id AND b.subject_id IS NULL
+   AND t.batch_key=d.semester::text||d.name||b.batch_number::text AND t.batch_id IS NULL;
+UPDATE timetable_slots t SET batch_id=b.id FROM practical_batches b
+ WHERE t.session_type='lab' AND b.division_id IS NULL AND b.subject_id=t.subject_id
+   AND t.batch_key='E'||t.subject_id::text||'-'||b.batch_number::text AND t.batch_id IS NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM timetable_slots WHERE session_type='lab' AND batch_id IS NULL) THEN ALTER TABLE timetable_slots VALIDATE CONSTRAINT slots_batch_id_shape; END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS slots_batch_id_time_uq ON timetable_slots(batch_id,weekday,period) WHERE session_type='lab' AND batch_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS practical_batch_students_student_idx ON practical_batch_students(student_id,batch_id);
+CREATE OR REPLACE FUNCTION check_timetable_batch_identity() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.session_type='theory' THEN
+    IF NEW.batch_id IS NOT NULL THEN RAISE EXCEPTION 'Theory sessions cannot reference a practical batch' USING ERRCODE='23514', CONSTRAINT='slots_batch_id_shape'; END IF;
+  ELSIF NOT EXISTS (
+    SELECT 1 FROM practical_batches b JOIN divisions d ON d.id=NEW.division_id
+    WHERE b.id=NEW.batch_id AND ((b.division_id=NEW.division_id AND b.subject_id IS NULL AND NEW.batch_key=d.semester::text||d.name||b.batch_number::text)
+      OR (b.division_id IS NULL AND b.subject_id=NEW.subject_id AND NEW.batch_key='E'||NEW.subject_id::text||'-'||b.batch_number::text))
+  ) THEN RAISE EXCEPTION 'Practical batch does not match the slot division, subject, and batch key' USING ERRCODE='23514', CONSTRAINT='slots_batch_identity';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS timetable_batch_identity ON timetable_slots;
+CREATE TRIGGER timetable_batch_identity BEFORE INSERT OR UPDATE OF division_id,subject_id,session_type,batch_key,batch_id
+  ON timetable_slots FOR EACH ROW EXECUTE FUNCTION check_timetable_batch_identity();
 COMMIT;

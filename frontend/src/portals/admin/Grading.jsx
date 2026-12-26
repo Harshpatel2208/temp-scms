@@ -36,14 +36,15 @@ export default function Grading() {
     onSuccess: () => { toast.success('Grading saved', 'Students see the new grades immediately.'); qc.invalidateQueries({ queryKey: ['admin', 'settings'] }); qc.invalidateQueries({ queryKey: ['site-settings'] }); },
     onError: (e) => toast.error(e.message, e.details?.map((d) => d.message).join(' · ')),
   });
-  if (!g) return <Skeleton className="h-96" />;
+  if (!g) return <><PageHeader title="Grading & result structure" /><Skeleton className="h-96" /></>;
   const setScale = (i, k, v) => setG({ ...g, scale: g.scale.map((b, j) => (j === i ? { ...b, [k]: v } : b)) });
   const setStruct = (k, v) => { const structure = { ...g.structure, [k]: v }; setG({ ...g, structure, totalMarks: Number(structure.mid) + Number(structure.university) + Number(structure.practical) }); };
 
   return (
     <>
       <PageHeader title="Grading & result structure" description="Mid-Sem + University (Final) + Practical make up each subject's total. Students see their Mid-Sem marks and the final grade; practical marks only feed the grade."
-        actions={<><Button variant="outline" onClick={() => setG(structuredClone(DEFAULT))}><RotateCcw className="h-4 w-4" />Standard 150</Button><Button variant="outline" disabled={!dirty} onClick={() => setG(structuredClone(saved))}>Discard</Button><Button loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save</Button></>} />
+        actions={<Button loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}><Save className="h-4 w-4" />Save</Button>} />
+      <div className="mb-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => setG(structuredClone(DEFAULT))}><RotateCcw className="h-4 w-4" />Standard 150</Button><Button size="sm" variant="outline" disabled={!dirty} onClick={() => setG(structuredClone(saved))}>Discard changes</Button></div>
       <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
         <div className="space-y-4">
           <Card>

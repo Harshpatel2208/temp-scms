@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { CalendarDays, Clock, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PageHeader, EmptyState, Skeleton } from '@/components/ui/misc';
+import { PageHeader, EmptyState } from '@/components/ui/misc';
 import { Badge } from '@/components/ui/badge';
 import { fmtDate } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 function Map({ d }) {
   const seat = new window.Map(d.seats.map((s) => [`${s.row}-${s.col}`, s]));
@@ -23,7 +24,7 @@ function Map({ d }) {
 
 export default function ExamDuty() {
   const q = useQuery({ queryKey: ['prof', 'duties'], queryFn: () => api.get('/professor/duties') });
-  if (q.isLoading) return <Skeleton className="h-72" />;
+  if (!q.data) return <PageState title="Exam duty" query={q} />;
   return (
     <>
       <PageHeader title="Exam duty" description="Your invigilation assignments with the seating plan of each hall." />
@@ -32,7 +33,7 @@ export default function ExamDuty() {
           {q.data.map((d) => (
             <Card key={`${d.exam_id}-${d.hall_id}`}>
               <CardHeader><div><CardTitle>{d.subject_name}</CardTitle><CardDescription>{d.code} · {d.exam_name}</CardDescription></div><Badge tone="primary">{d.hall_name}</Badge></CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent className="space-y-4">
                 <div className="flex flex-wrap gap-4 text-xs text-muted-foreground"><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{fmtDate(d.exam_date)}</span>{d.start_time && <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{d.start_time}</span>}<span>{d.seats.length} candidates</span></div>
                 <Map d={d} />
               </CardContent>

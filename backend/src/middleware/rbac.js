@@ -10,6 +10,26 @@ export const requireRole =
     next();
   };
 
+/** Department-scoped timetable RBAC. Keep this on every manager route, in addition to UI gating. */
+export const requireTimetableManager = (resolveDeptId) => async (req, _res, next) => {
+  try {
+    if (!req.user) throw new HttpError(401, 'Authentication required');
+    if (req.user.role === 'admin') return next();
+    if (req.user.role !== 'professor') throw forbidden('You do not have access to this resource', 'TIMETABLE_FORBIDDEN');
+    const deptId = Number(await resolveDeptId(req));
+    if (!Number.isInteger(deptId) || deptId < 1) throw badRequest('A department is required');
+    const { rows } = await query(
+      `SELECT pp.is_hod, pp.dept_id,
+              EXISTS (SELECT 1 FROM timetable_permissions tp WHERE tp.professor_id=pp.user_id AND (tp.dept_id IS NULL OR tp.dept_id=$2)) AS delegated
+         FROM professor_profiles pp WHERE pp.user_id=$1`, [req.user.id, deptId]);
+    const profile = rows[0];
+    if (!profile || !(profile.is_hod && Number(profile.dept_id) === deptId) && !profile.delegated) {
+      throw forbidden('You have not been given permission to manage this timetable', 'TIMETABLE_FORBIDDEN');
+    }
+    next();
+  } catch (error) { next(error); }
+};
+
 /* ------------------- Resource-ownership guards (anti-IDOR) ------------------- */
 
 /**

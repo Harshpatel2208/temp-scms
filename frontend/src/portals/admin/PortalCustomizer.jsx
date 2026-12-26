@@ -101,7 +101,7 @@ export default function PortalCustomizer() {
     <>
       <PageHeader title="Portal customizer" description="No-code white-labelling: every change previews instantly and goes live for all users when you save."
         actions={<>
-          <Button variant="outline" disabled={!dirty} onClick={() => setDraft(structuredClone(saved))}><RotateCcw className="h-4 w-4" />Discard</Button>
+          {dirty && <Button variant="ghost" onClick={() => setDraft(structuredClone(saved))}><RotateCcw className="h-4 w-4" />Discard</Button>}
           <Button onClick={() => save.mutate()} loading={save.isPending} disabled={!dirty}><Save className="h-4 w-4" />Save & publish</Button>
         </>} />
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
@@ -146,7 +146,6 @@ export default function PortalCustomizer() {
                   <Field label="Table density"><Select value={draft.theme.density} onChange={evt('theme', 'density')}><option value="comfortable">Comfortable</option><option value="compact">Compact (high-density)</option></Select></Field>
                 </div>
                 <div className="space-y-3 border-t pt-4">
-                  <div className="flex items-center justify-between"><div><p className="text-sm font-medium">Global search (Ctrl+K)</p><p className="text-xs text-muted-foreground">Show the search box in the top bar</p></div><Switch checked={draft.layout.showGlobalSearch} onChange={upd('layout', 'showGlobalSearch')} label="Global search" /></div>
                   <div className="flex items-center justify-between"><div><p className="text-sm font-medium">Start with collapsed sidebar</p><p className="text-xs text-muted-foreground">Default for users who have not chosen yet</p></div><Switch checked={draft.layout.sidebarCollapsedDefault} onChange={upd('layout', 'sidebarCollapsedDefault')} label="Collapsed sidebar" /></div>
                   <Field label="Footer text" hint="Shown at the bottom of every page"><Input value={draft.layout.footerText} onChange={evt('layout', 'footerText')} maxLength={200} /></Field>
                 </div>

@@ -6,9 +6,10 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
+import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { SyllabusLink, ltp } from '@/components/SyllabusLink';
 import { cn } from '@/lib/utils';
+import { PageState } from '@/components/PageState';
 
 function Group({ g }) {
   const toast = useToast(); const qc = useQueryClient();
@@ -19,9 +20,9 @@ function Group({ g }) {
   const same = picked.length === g.options.filter((o) => o.mine).length && g.options.filter((o) => o.mine).every((o) => picked.includes(o.id));
   return (
     <Card>
-      <CardHeader><div><CardTitle className="flex items-center gap-2">{g.name}{g.complete && <Badge tone="success"><CheckCircle2 className="h-3 w-3" />chosen</Badge>}{!g.open && <Badge tone="neutral"><Lock className="h-3 w-3" />closed</Badge>}</CardTitle>
+      <CardHeader><div><CardTitle className="flex items-center gap-2">{g.name}{g.complete && <Badge tone="success"><CheckCircle2 className="h-3 w-3" />Chosen</Badge>}{!g.open && <Badge tone="neutral"><Lock className="h-3 w-3" />Closed</Badge>}</CardTitle>
         <CardDescription>Choose {need} subject{need > 1 ? 's' : ''} — {picked.length} of {need} selected.</CardDescription></div></CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           {g.options.map((o) => {
             const on = picked.includes(o.id); const full = o.left === 0 && !o.mine;
@@ -46,7 +47,7 @@ function Group({ g }) {
 /** Semesters where the student chooses between subjects (set up by the administrator under Semesters). */
 export default function Electives() {
   const q = useQuery({ queryKey: ['stu', 'electives'], queryFn: () => api.get('/student/electives') });
-  if (q.isLoading) return <Skeleton className="h-64" />;
+  if (!q.data) return <PageState title="Choose subjects" query={q} />;
   const d = q.data;
   return (
     <>
@@ -54,7 +55,7 @@ export default function Electives() {
       {d.core.list?.length > 0 && (
         <Card className="mb-4">
           <CardHeader><div><CardTitle>Compulsory subjects</CardTitle><CardDescription>Everyone in your semester takes these.</CardDescription></div></CardHeader>
-          <CardContent><div className="overflow-hidden rounded-lg border"><table className="w-full text-sm"><tbody className="divide-y">
+          <CardContent><div className="scroll-thin overflow-x-auto rounded-lg border"><table className="w-full text-sm"><tbody className="divide-y">
             {d.core.list.map((x) => <tr key={x.code}><td className="px-3 py-2 font-mono text-xs">{x.code}</td><td className="px-3 py-2">{x.name}</td><td className="px-3 py-2 text-xs text-muted-foreground">{ltp(x) ? `${ltp(x)} h/wk` : ''}</td><td className="px-3 py-2"><SyllabusLink url={x.syllabus_url} /></td><td className="tabular px-3 py-2 text-right">{x.credits} cr</td></tr>)}
           </tbody></table></div></CardContent>
         </Card>

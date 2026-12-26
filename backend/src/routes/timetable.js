@@ -3,11 +3,12 @@ import { z } from 'zod';
 import { pool, query, withTransaction, audit } from '../db.js';
 import { asyncHandler, badRequest, notFound, forbidden, conflict } from '../utils.js';
 import { authenticate } from '../middleware/auth.js';
-import { requireRole } from '../middleware/rbac.js';
+import { requireRole, requireTimetableManager } from '../middleware/rbac.js';
 import { userLimiter } from '../middleware/limits.js';
 import { validate, idParam, uuidParam, strictObj } from '../middleware/validate.js';
 import { requireModule } from '../services/themeService.js';
 import * as tt from '../services/timetableService.js';
+import * as blocks from '../services/timetableBlocks.js';
 
 const r = Router();
 r.use(authenticate(), userLimiter);
@@ -43,36 +44,72 @@ r.get('/me', asyncHandler(async (req, res) => {
 /* --------------------------------- permissions --------------------------------- */
 r.get('/permissions/me', staff, asyncHandler(async (req, res) => {
   const depts = await tt.managedDepts(pool, req.user);
-  res.json({ canManage: depts === 'all' || depts.length > 0, depts });
+  const profile = req.user.role === 'professor'
+    ? (await query('SELECT dept_id AS "deptId", is_hod AS "isHod" FROM professor_profiles WHERE user_id=$1', [req.user.id])).rows[0]
+    : null;
+  res.json({ canManage: depts === 'all' || depts.length > 0, depts, isHod: !!profile?.isHod, hodDeptId: profile?.isHod ? profile.deptId : null });
 }));
-r.get('/permissions', adminOnly, asyncHandler(async (_req, res) => {
+r.get('/permissions', staff, asyncHandler(async (req, res) => {
+  const state = await tt.managedDepts(pool, req.user);
+  const ownHodDept = req.user.role === 'professor'
+    ? (await query('SELECT dept_id FROM professor_profiles WHERE user_id=$1 AND is_hod', [req.user.id])).rows[0]?.dept_id
+    : null;
+  if (req.user.role === 'professor' && !ownHodDept) throw forbidden('Only an administrator or HOD can manage delegated permissions', 'TIMETABLE_FORBIDDEN');
+  const depts = req.user.role === 'admin' ? 'all' : ownHodDept ? [ownHodDept] : state;
+  if (depts !== 'all' && !depts.length) throw forbidden('You cannot manage delegated permissions', 'TIMETABLE_FORBIDDEN');
   const { rows } = await query(
     `SELECT p.id, p.professor_id, u.full_name, u.login_id, p.dept_id, d.code AS dept_code, p.created_at
-       FROM timetable_permissions p JOIN users u ON u.id=p.professor_id LEFT JOIN departments d ON d.id=p.dept_id ORDER BY u.full_name`);
+       FROM timetable_permissions p JOIN users u ON u.id=p.professor_id LEFT JOIN departments d ON d.id=p.dept_id
+      WHERE ($1::boolean OR p.dept_id = ANY($2::int[])) ORDER BY u.full_name, d.code`, [depts === 'all', depts === 'all' ? [] : depts]);
   res.json(rows);
 }));
-r.post('/permissions', adminOnly, validate({ body: strictObj({ professorId: z.string().uuid(), deptId: z.number().int().positive().nullable() }) }), asyncHandler(async (req, res) => {
-  const { rowCount } = await query("SELECT 1 FROM users WHERE id=$1 AND role='professor' AND status='active'", [req.body.professorId]);
-  if (!rowCount) throw badRequest('Not an active professor');
+r.get('/permissions/candidates', staff, asyncHandler(async (req, res) => {
+  const state = await tt.managedDepts(pool, req.user);
+  const ownHodDept = req.user.role === 'professor'
+    ? (await query('SELECT dept_id FROM professor_profiles WHERE user_id=$1 AND is_hod', [req.user.id])).rows[0]?.dept_id
+    : null;
+  if (req.user.role === 'professor' && !ownHodDept) throw forbidden('Only an administrator or HOD can manage delegated permissions', 'TIMETABLE_FORBIDDEN');
+  const depts = req.user.role === 'admin' ? 'all' : ownHodDept ? [ownHodDept] : state;
+  if (depts !== 'all' && !depts.length) throw forbidden('You cannot manage delegated permissions', 'TIMETABLE_FORBIDDEN');
+  const { rows } = await query(
+    `SELECT u.id, u.full_name AS "fullName", u.login_id AS "loginId", d.id AS "deptId", d.code AS "deptCode"
+       FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id
+      WHERE u.role='professor' AND u.status='active' AND ($1::boolean OR d.id=ANY($2::int[])) ORDER BY d.code, u.full_name`,
+    [depts === 'all', depts === 'all' ? [] : depts]);
+  res.json(rows);
+}));
+r.post('/permissions', staff, validate({ body: strictObj({ professorId: z.string().uuid(), deptId: z.number().int().positive().nullable() }) }), asyncHandler(async (req, res) => {
+  if (req.user.role !== 'admin') {
+    const { rows } = await query('SELECT dept_id FROM professor_profiles WHERE user_id=$1 AND is_hod', [req.user.id]);
+    if (!rows[0] || req.body.deptId == null || Number(rows[0].dept_id) !== req.body.deptId) {
+      throw forbidden('HODs may grant permission only within their own department', 'TIMETABLE_FORBIDDEN');
+    }
+  }
+  const { rowCount } = await query(
+    `SELECT 1 FROM users u JOIN professor_profiles pp ON pp.user_id=u.id
+      WHERE u.id=$1 AND u.role='professor' AND u.status='active'
+        AND ($3::boolean OR $2::int IS NULL OR pp.dept_id=$2)`,
+    [req.body.professorId, req.body.deptId, req.user.role === 'admin']);
+  if (!rowCount) throw badRequest('Choose an active professor in the selected department');
   const { rows } = await query(
     `INSERT INTO timetable_permissions (professor_id, dept_id, granted_by) VALUES ($1,$2,$3) ON CONFLICT (professor_id, COALESCE(dept_id, 0)) DO NOTHING RETURNING id`,
     [req.body.professorId, req.body.deptId, req.user.id]);
   await audit(req.user.id, 'timetable.grant', 'user', req.body.professorId, { deptId: req.body.deptId });
   res.status(201).json({ id: rows[0]?.id ?? null });
 }));
-r.delete('/permissions/:id', adminOnly, validate({ params: idParam }), asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM timetable_permissions WHERE id=$1', [req.params.id]);
+r.delete('/permissions/:id', staff, validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rowCount } = req.user.role === 'admin'
+    ? await query('DELETE FROM timetable_permissions WHERE id=$1', [req.params.id])
+    : await query(
+      `DELETE FROM timetable_permissions p USING professor_profiles pp
+        WHERE p.id=$1 AND pp.user_id=$2 AND pp.is_hod AND p.dept_id=pp.dept_id`, [req.params.id, req.user.id]);
   if (!rowCount) throw notFound();
   await audit(req.user.id, 'timetable.revoke', 'permission', req.params.id);
   res.json({ ok: true });
 }));
 
 /* ----------------------- manager guard (admin or permitted professor) -------------------- */
-const manage = (deptOf) => asyncHandler(async (req, _res, next) => {
-  const d = await deptOf(req);
-  await tt.assertCanManage(pool, req.user, d);
-  next();
-});
+const manage = (deptOf) => requireTimetableManager(deptOf);
 const deptFromQueryOrBody = (req) => Number(req.query?.deptId ?? req.body?.deptId);
 const deptFromDivision = async (divisionId) => {
   const { rows } = await query('SELECT dept_id FROM divisions WHERE id=$1', [divisionId]);
@@ -91,7 +128,7 @@ r.get('/classes', staff, validate({ query: z.object({ all: z.enum(['0', '1']).de
   if (depts !== 'all' && !depts.length) throw forbidden('You have not been given permission to manage timetables', 'TIMETABLE_FORBIDDEN');
   const { rows } = await query(
     `SELECT d.id AS "deptId", d.code AS "deptCode", d.name AS "deptName", c.semester,
-            COALESCE((SELECT json_agg(json_build_object('id',dv.id,'name',dv.name,'mentorId',dv.mentor_id,'mentorName',(SELECT full_name FROM users WHERE id=dv.mentor_id),'students',(SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id),
+            COALESCE((SELECT json_agg(json_build_object('id',dv.id,'name',dv.name,'fixedRoomId',dv.fixed_classroom_id,'mentorId',dv.mentor_id,'mentorName',(SELECT full_name FROM users WHERE id=dv.mentor_id),'students',(SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id),
                        'slots',(SELECT count(*) FROM timetable_slots t WHERE t.division_id=dv.id)) ORDER BY dv.name)
                       FROM divisions dv WHERE dv.dept_id=d.id AND dv.semester=c.semester),'[]') AS divisions,
             (SELECT count(*) FROM subjects s WHERE s.dept_id=d.id AND s.semester=c.semester)::int AS subjects,
@@ -133,18 +170,35 @@ r.get('/batches/students', staff, validate({ query: z.object({ deptId: dept, bat
 }));
 r.get('/subjects', staff, validate({ query: z.object({ deptId: dept, semester: sem }) }), manage(deptFromQueryOrBody), asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.professor_id, u.full_name AS professor_name,
+    `SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.practical_batch_count, s.professor_id, u.full_name AS professor_name,
             COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'professorId', t.professor_id, 'professorName', tu.full_name) ORDER BY t.division_id)
                         FROM subject_teachers t JOIN users tu ON tu.id=t.professor_id WHERE t.subject_id=s.id), '[]') AS teachers
        FROM subjects s LEFT JOIN users u ON u.id=s.professor_id
       WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [req.query.deptId, req.query.semester]);
   res.json(rows);
 }));
-r.get('/rooms', staff, asyncHandler(async (_req, res) => res.json((await query('SELECT id, name, capacity FROM rooms ORDER BY name')).rows)));
-r.post('/rooms', adminOnly, validate({ body: strictObj({ name: z.string().trim().min(1).max(40), capacity: z.number().int().min(1).max(2000) }) }), asyncHandler(async (req, res) => {
-  const { rows } = await query('INSERT INTO rooms (name, capacity) VALUES ($1,$2) RETURNING *', [req.body.name, req.body.capacity]);
-  res.status(201).json(rows[0]);
-}));
+r.get('/rooms', staff, asyncHandler(async (_req, res) => res.json((await query(
+  'SELECT r.*, ARRAY(SELECT subject_id FROM lab_subjects WHERE room_id=r.id) AS "subjectIds" FROM rooms r ORDER BY name')).rows)));
+const roomBody = strictObj({ name: z.string().trim().min(1).max(40), code: z.string().trim().min(1).max(40).optional(),
+  capacity: z.number().int().min(1).max(2000).default(35),
+  roomType: z.enum(['CLASSROOM','COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB']).default('CLASSROOM'),
+  available: z.boolean().default(true), subjectIds: z.array(z.number().int().positive()).max(200).default([]) });
+async function saveRoom(c, b, id = null) {
+  if (b.roomType === 'CLASSROOM' && b.subjectIds.length) throw badRequest('Only labs can have subject mappings');
+  const row = id
+    ? (await c.query('UPDATE rooms SET name=$2,room_code=$3,capacity=$4,room_type=$5,is_available=$6 WHERE id=$1 RETURNING *',
+      [id,b.name,b.code || b.name,b.capacity,b.roomType,b.available])).rows[0]
+    : (await c.query('INSERT INTO rooms(name,room_code,capacity,room_type,is_available) VALUES($1,$2,$3,$4,$5) RETURNING *',
+      [b.name,b.code || b.name,b.capacity,b.roomType,b.available])).rows[0];
+  if (!row) throw notFound('Room not found');
+  await c.query('DELETE FROM lab_subjects WHERE room_id=$1', [row.id]);
+  if (b.subjectIds.length) await c.query('INSERT INTO lab_subjects(room_id,subject_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING', [row.id,b.subjectIds]);
+  return row;
+}
+r.post('/rooms', adminOnly, validate({ body: roomBody }), asyncHandler(async (req,res) =>
+  res.status(201).json(await withTransaction(c=>saveRoom(c,req.body)))));
+r.put('/rooms/:id', adminOnly, validate({ params: idParam, body: roomBody }), asyncHandler(async (req,res) =>
+  res.json(await withTransaction(c=>saveRoom(c,req.body,req.params.id)))));
 r.delete('/rooms/:id', adminOnly, validate({ params: idParam }), asyncHandler(async (req, res) => {
   const { rowCount } = await query('DELETE FROM rooms WHERE id=$1', [req.params.id]);
   if (!rowCount) throw notFound();
@@ -152,6 +206,24 @@ r.delete('/rooms/:id', adminOnly, validate({ params: idParam }), asyncHandler(as
 }));
 
 /* ---------------------------------- divisions ---------------------------------- */
+r.put('/divisions/:id/classroom', staff, validate({ params: idParam, body: strictObj({ roomId: z.number().int().positive().nullable() }) }),
+  manage(req => deptFromDivision(req.params.id)), asyncHandler(async (req,res) => {
+    const { roomId } = req.body;
+    if (roomId && !(await query("SELECT 1 FROM rooms WHERE id=$1 AND room_type='CLASSROOM' AND is_available", [roomId])).rowCount)
+      throw badRequest('Choose a classroom');
+    await withTransaction(async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+      if (roomId) {
+        const clash = await c.query(`SELECT 1 FROM timetable_slots current
+          JOIN timetable_slots other ON other.room_id=$2 AND other.weekday=current.weekday AND other.period=current.period AND other.id<>current.id
+          WHERE current.division_id=$1 AND current.session_type='theory' LIMIT 1`, [req.params.id, roomId]);
+        if (clash.rowCount) throw conflict('That classroom is already used by another division at one of this division’s timetable periods', 'ROOM_BUSY');
+      }
+      await c.query('UPDATE divisions SET fixed_classroom_id=$2 WHERE id=$1', [req.params.id, roomId]);
+      if (roomId) await c.query("UPDATE timetable_slots SET room_id=$2 WHERE division_id=$1 AND session_type='theory'", [req.params.id, roomId]);
+    });
+    res.json({ ok: true });
+  }));
 r.post('/divisions/auto-split', adminOnly, validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), count: z.number().int().min(1).max(8), sortBy: z.enum(['name', 'surname', 'enrollment']).default('name') }) }), asyncHandler(async (req, res) => {
   const out = await withTransaction((c) => tt.autoSplitDivisions(c, req.body));
   await audit(req.user.id, 'timetable.divisions', 'class', `${req.body.deptId}/${req.body.semester}`, out);
@@ -192,8 +264,9 @@ r.get('/divisions/:id/students', adminOnly, validate({ params: idParam, query: z
 }));
 // Put students into a division (divisionId). A division is permanent: only students who have none yet (new admissions) or who are
 // marked detained may be placed; placing a detained student ends their detention. divisionId null = take a detained student out (to choose later).
-r.put('/students/division', adminOnly, validate({ body: strictObj({ studentIds: z.array(z.string().uuid()).min(1).max(500), divisionId: z.number().int().positive().nullable(), deptId: z.number().int().positive().optional(), semester: z.number().int().min(1).max(12).optional() }) }), asyncHandler(async (req, res) => {
-  const { divisionId } = req.body; const ids = [...new Set(req.body.studentIds)];
+// Correcting a mistake: send a `reason` (and a divisionId) and a student who already has a division may be moved to another division of the same class; the old and new division are audited.
+r.put('/students/division', adminOnly, validate({ body: strictObj({ studentIds: z.array(z.string().uuid()).min(1).max(500), divisionId: z.number().int().positive().nullable(), deptId: z.number().int().positive().optional(), semester: z.number().int().min(1).max(12).optional(), reason: z.string().trim().min(3).max(200).optional() }) }), asyncHandler(async (req, res) => {
+  const { divisionId, reason } = req.body; const ids = [...new Set(req.body.studentIds)];
   const out = await withTransaction(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
     let cls = null;
@@ -204,13 +277,14 @@ r.put('/students/division', adminOnly, validate({ body: strictObj({ studentIds: 
     else throw badRequest('deptId and semester are required when removing students from their division');
     const cur = (await c.query('SELECT user_id, dept_id, semester, division_id, detained FROM student_profiles WHERE user_id = ANY($1::uuid[]) FOR UPDATE', [ids])).rows;
     if (cur.length !== ids.length || cur.some((x) => x.dept_id !== cls.dept_id || x.semester !== cls.semester)) throw badRequest('Every student must belong to this division’s class');
-    const locked = cur.filter((x) => x.division_id && !x.detained);
+    if (reason && !divisionId) throw badRequest('Choose the division to move the students to');
+    const locked = reason ? [] : cur.filter((x) => x.division_id && !x.detained);
     if (locked.length) throw conflict(`${locked.length} of these students already have a permanent division. A division changes only if the student is marked detained first.`, 'DIVISION_LOCKED');
     await c.query('UPDATE student_profiles SET division_id=$2, detained = CASE WHEN $2::int IS NULL THEN detained ELSE false END WHERE user_id = ANY($1::uuid[])', [ids, divisionId]);
-    return { moved: ids.length };
+    return { moved: ids.length, from: [...new Set(cur.map((x) => x.division_id).filter((d) => d && d !== divisionId))] };
   });
-  await audit(req.user.id, 'division.assign', 'division', divisionId, { students: out.moved });
-  res.json(out);
+  await audit(req.user.id, reason ? 'division.correct' : 'division.assign', 'division', divisionId, { students: out.moved, ...(reason && { reason, from: out.from, studentIds: ids }) });
+  res.json({ moved: out.moved });
 }));
 // Hold a student back (detained): they are skipped by promotion and their division can be changed once, by the admin.
 r.post('/students/:id/detain', adminOnly, validate({ params: uuidParam, body: strictObj({ note: z.string().trim().max(200).optional() }) }), asyncHandler(async (req, res) => {
@@ -242,13 +316,34 @@ r.get('/slots', staff, validate({ query: z.object({ divisionId: z.coerce.number(
   }));
 
 r.post('/generate', staff,
-  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true) }) }),
+  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional() }) }),
   manage(deptFromQueryOrBody),
   asyncHandler(async (req, res) => {
     const b = { ...req.body, seed: req.body.seed ?? 1 + Math.floor(Math.random() * 100000), userId: req.user.id };
     const out = b.commit ? await withTransaction((c) => tt.generateForClass(c, b)) : await tt.generateForClass(pool, b);
     if (b.commit) await audit(req.user.id, 'timetable.generate', 'class', `${b.deptId}/${b.semester}`, { placed: out.placed, unplaced: out.unplaced.length });
     res.json(out);
+  }));
+
+const blockBody = strictObj({
+  weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20),
+  subjectId: z.number().int().positive(), professorId: z.string().uuid(), roomId: z.number().int().positive(),
+  sessionType: z.enum(['theory','lab']), batchKey: z.string().trim().min(1).max(40).nullable().optional(),
+  acknowledge: z.boolean().optional()
+});
+r.get('/blocks/:id/options', staff, validate({ params: idParam, query: z.object({
+  weekday: z.coerce.number().int().min(0).max(6), period: z.coerce.number().int().min(1).max(20),
+  sessionType: z.enum(['theory','lab']), subjectId: z.coerce.number().int().positive()
+}) }), manage(req => deptFromSlot(req.params.id)), asyncHandler(async (req,res) => {
+  res.json(await blocks.blockOptions(pool, req.params.id, req.query));
+}));
+r.put('/blocks/:id', staff, validate({ params: idParam, body: blockBody }),
+  manage(req => deptFromSlot(req.params.id)), asyncHandler(async (req,res) => {
+    res.json(await withTransaction(c => blocks.editBlock(c, req.params.id, req.body, req.user.id)));
+  }));
+r.post('/blocks/:id/swap', staff, validate({ params: idParam, body: strictObj({ otherId: z.number().int().positive(), acknowledge: z.boolean().optional() }) }),
+  manage(req => deptFromSlot(req.params.id)), asyncHandler(async (req,res) => {
+    res.json(await withTransaction(c => blocks.swapBlocks(c, req.params.id, req.body.otherId, req.user.id, req.body.acknowledge)));
   }));
 
 const slotBody = strictObj({ divisionId: z.number().int().positive(), weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20), subjectId: z.number().int().positive(), roomId: z.number().int().positive().nullable().optional(), locked: z.boolean().optional(), force: z.boolean().optional() });
@@ -259,15 +354,17 @@ r.put('/slots', staff, validate({ body: slotBody }), manage((req) => deptFromDiv
 }));
 r.post('/slots/:id/move', staff, validate({ params: idParam, body: strictObj({ weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20), roomId: z.number().int().positive().nullable().optional(), force: z.boolean().optional() }) }),
   manage((req) => deptFromSlot(req.params.id)), asyncHandler(async (req, res) => {
-    const out = await withTransaction((c) => tt.moveSlot(c, { slotId: req.params.id, ...req.body, userId: req.user.id }));
+    const out = await withTransaction(async c =>
+      await blocks.movePractical(c, req.params.id, req.body, req.user.id)
+      ?? await tt.moveSlot(c, { slotId: req.params.id, ...req.body, userId: req.user.id }));
     res.json(out);
   }));
 r.post('/slots/:id/lock', staff, validate({ params: idParam, body: strictObj({ locked: z.boolean() }) }), manage((req) => deptFromSlot(req.params.id)), asyncHandler(async (req, res) => {
-  await query('UPDATE timetable_slots SET locked=$2, updated_by=$3, updated_at=now() WHERE id=$1', [req.params.id, req.body.locked, req.user.id]);
+  await withTransaction(c => blocks.updateBlockState(c, req.params.id, req.body.locked));
   res.json({ ok: true });
 }));
 r.delete('/slots/:id', staff, validate({ params: idParam }), manage((req) => deptFromSlot(req.params.id)), asyncHandler(async (req, res) => {
-  await query('DELETE FROM timetable_slots WHERE id=$1', [req.params.id]);
+  await withTransaction(c => blocks.updateBlockState(c, req.params.id, null));
   res.json({ ok: true });
 }));
 r.get('/slots/:id/alternatives', staff, validate({ params: idParam }), manage((req) => deptFromSlot(req.params.id)), asyncHandler(async (req, res) => res.json(await tt.alternativesFor(pool, req.params.id))));
@@ -294,6 +391,25 @@ r.put('/assignments', staff,
     const out = await withTransaction((c) => tt.saveAssignments(c, { ...req.body, userId: req.user.id }));
     await audit(req.user.id, 'timetable.assignments', 'class', `${req.body.deptId}/${req.body.semester}`, { cells: req.body.assignments.length, ...out });
     res.json(out);
+  }));
+
+r.put('/professors/:id/workload', staff,
+  validate({ params: uuidParam, body: strictObj({ deptId: z.number().int().positive(), hours: z.number().int().min(0).max(168) }) }),
+  manage(deptFromQueryOrBody), asyncHandler(async (req,res) => {
+    const { rows } = await query(`UPDATE professor_profiles pp SET weekly_workload_hours=$3
+      WHERE pp.user_id=$1 AND (
+        pp.dept_id=$2 OR EXISTS (
+          SELECT 1 FROM subjects s WHERE s.dept_id=$2 AND (
+          s.professor_id=$1 OR EXISTS (SELECT 1 FROM subject_division_professors a
+            JOIN divisions dv ON dv.id=a.division_id
+            WHERE a.subject_id=s.id AND a.professor_id=$1 AND dv.dept_id=$2)
+        )
+        )
+      ) RETURNING pp.weekly_workload_hours AS "weeklyWorkloadHours"`,
+      [req.params.id, req.body.deptId, req.body.hours]);
+    if (!rows[0]) throw notFound('Professor does not belong to or teach in this department');
+    await audit(req.user.id,'timetable.workload','professor',req.params.id,{deptId:req.body.deptId,hours:req.body.hours});
+    res.json(rows[0]);
   }));
 
 /* ------------------------------ smart assistant -------------------------------- */

@@ -21,7 +21,7 @@ function Lookup() {
     <Card className="mb-4"><CardContent className="space-y-3">
       <form onSubmit={run} className="flex flex-wrap items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" /><span className="text-sm font-medium">Verify a receipt</span><Input className="max-w-xs font-mono" placeholder="RCP-202611-100001" value={no} onChange={(e) => setNo(e.target.value)} /><Button type="submit" loading={busy} disabled={!no.trim()}>Check authenticity</Button></form>
       {res && (res.ok ? (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-md bg-success/10 px-3 py-2 text-sm"><span className="flex items-center gap-1.5 font-medium text-success"><BadgeCheck className="h-4 w-4" />Genuine receipt</span><span>{res.full_name} <span className="font-mono text-xs text-muted-foreground">({res.enrollment_no})</span></span><span>{res.fee_name}</span><b className="tabular">{money(res.amount)}</b><span className="text-xs text-muted-foreground">{fmtDateTime(res.created_at)}</span><Badge tone={res.verified ? 'success' : 'warning'}>{res.verified ? 'verified' : 'unverified'}</Badge></div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-md bg-success/10 px-3 py-2 text-sm"><span className="flex items-center gap-1.5 font-medium text-success"><BadgeCheck className="h-4 w-4" />Genuine receipt</span><span>{res.full_name} <span className="font-mono text-xs text-muted-foreground">({res.enrollment_no})</span></span><span>{res.fee_name}</span><b className="tabular">{money(res.amount)}</b><span className="text-xs text-muted-foreground">{fmtDateTime(res.created_at)}</span><Badge tone={res.verified ? 'success' : 'warning'}>{res.verified ? 'Verified' : 'Unverified'}</Badge></div>
       ) : <div className="flex items-center gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"><ShieldX className="h-4 w-4" />{res.message}</div>)}
     </CardContent></Card>
   );
@@ -52,7 +52,7 @@ export default function Receipts() {
     { header: 'Mode', accessorKey: 'mode', cell: ({ getValue }) => <Badge className="uppercase">{getValue()}</Badge> },
     { header: 'Amount', accessorKey: 'amount', cell: ({ getValue }) => <span className="tabular font-semibold">{money(getValue())}</span> },
     { header: 'When', accessorKey: 'created_at', cell: ({ getValue }) => <span className="text-xs text-muted-foreground">{fmtDateTime(getValue())}</span> },
-    { id: 'a', header: '', meta: { className: 'text-right' }, cell: ({ row: { original: r } }) => r.verified ? <Badge tone="success">verified</Badge> : <Button size="sm" variant="soft" onClick={() => verify.mutate(r.id)}><BadgeCheck className="h-3.5 w-3.5" />Verify</Button> },
+    { id: 'a', header: '', meta: { className: 'text-right' }, cell: ({ row: { original: r } }) => r.verified ? <Badge tone="success">Verified</Badge> : <Button size="sm" variant="soft" onClick={() => verify.mutate(r.id)}><BadgeCheck className="h-3.5 w-3.5" />Verify</Button> },
   ], [verify]);
   return (
     <>

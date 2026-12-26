@@ -6,10 +6,11 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Select, Field } from '@/components/ui/form';
-import { PageHeader, EmptyState, Skeleton, Progress } from '@/components/ui/misc';
+import { EmptyState, ErrorBox, Skeleton, Progress } from '@/components/ui/misc';
 import { Badge } from '@/components/ui/badge';
 import { cn, initials, newIdempotencyKey, todayISO } from '@/lib/utils';
 import { StudentInfoDialog } from '@/components/StudentInfoDialog';
+import { PageState, StickyHeader } from '@/components/PageState';
 
 const STATES = [['P', 'Present', 'bg-success text-white'], ['A', 'Absent', 'bg-destructive text-white'], ['L', 'Leave', 'bg-warning text-white']];
 
@@ -19,6 +20,7 @@ export default function Attendance() {
   const [entryKey, setEntryKey] = useState(''); // `${subjectId}:${divisionId || 0}`
   const [date, setDate] = useState(todayISO());
   const [slot, setSlot] = useState(1);
+  const [batchId, setBatchId] = useState('');
   const [marks, setMarks] = useState({});
   const [filter, setFilter] = useState('');
   const [info, setInfo] = useState(null);
@@ -27,8 +29,9 @@ export default function Attendance() {
   const entry = useMemo(() => (subjects.data || []).find((x) => `${x.id}:${x.divisionId || 0}` === entryKey), [subjects.data, entryKey]);
   const subjectId = entry ? String(entry.id) : ''; const divisionId = entry?.divisionId || undefined;
   useEffect(() => { if (!entryKey && subjects.data?.[0]) setEntryKey(`${subjects.data[0].id}:${subjects.data[0].divisionId || 0}`); }, [subjects.data, entryKey]);
-  const roster = useQuery({ queryKey: ['prof', 'roster', subjectId, divisionId], queryFn: () => api.get(`/professor/subjects/${subjectId}/students`, { divisionId }), enabled: !!subjectId });
-  const existing = useQuery({ queryKey: ['prof', 'att', subjectId, divisionId, date, slot], queryFn: () => api.get(`/professor/subjects/${subjectId}/attendance`, { date, slot, divisionId }), enabled: !!subjectId });
+  const batches = useQuery({ queryKey:['prof','batches',subjectId,divisionId], queryFn:()=>api.get(`/professor/subjects/${subjectId}/batches`,{divisionId}), enabled:!!subjectId });
+  const roster = useQuery({ queryKey: ['prof', 'roster', subjectId, divisionId, batchId], queryFn: () => api.get(`/professor/subjects/${subjectId}/students`, { divisionId, batchId }), enabled: !!subjectId });
+  const existing = useQuery({ queryKey: ['prof', 'att', subjectId, divisionId, date, slot, batchId], queryFn: () => api.get(`/professor/subjects/${subjectId}/attendance`, { date, slot, divisionId, batchId }), enabled: !!subjectId });
 
   // Start everyone Present (the common case) and overlay anything already submitted
   useEffect(() => {
@@ -44,7 +47,7 @@ export default function Attendance() {
   const set = (id, st) => { setMarks((m) => ({ ...m, [id]: st })); };
 
   const submit = useMutation({
-    mutationFn: () => api.post('/professor/attendance', { subjectId: +subjectId, ...(divisionId && { divisionId }), date, slot: +slot, records: students.map((s) => ({ studentId: s.id, status: marks[s.id] || 'P' })) }, { headers: { 'Idempotency-Key': keyRef.current } }),
+    mutationFn: () => api.post('/professor/attendance', { subjectId: +subjectId, ...(divisionId && { divisionId }), ...(batchId && {batchId:+batchId}), date, slot: +slot, records: students.map((s) => ({ studentId: s.id, status: marks[s.id] || 'P' })) }, { headers: { 'Idempotency-Key': keyRef.current } }),
     onSuccess: (r) => { toast.success('Attendance saved', `${r.present} of ${r.total} present`); keyRef.current = newIdempotencyKey(); qc.invalidateQueries({ queryKey: ['prof', 'att'] }); },
     onError: (e) => { toast.error(e); if (e.status !== 409) keyRef.current = newIdempotencyKey(); },
   });
@@ -57,18 +60,22 @@ export default function Attendance() {
   };
 
   const pctPresent = students.length ? Math.round(((counts.P || 0) / students.length) * 100) : 0;
+  if (!subjects.data) return <PageState title="Attendance" query={subjects} />;
   return (
     <>
-      <PageHeader title="Bulk attendance" description="Everyone starts as present — mark the exceptions. Tip: focus a row and press P, A or L; ↑ ↓ to move." />
-      <Card className="mb-4"><CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
-        <Field label="Subject"><Select value={entryKey} onChange={(e) => setEntryKey(e.target.value)}>{(subjects.data || []).map((s) => <option key={`${s.id}:${s.divisionId || 0}`} value={`${s.id}:${s.divisionId || 0}`}>{s.code} · {s.name} — {s.dept_code} S{s.semester}{s.divisionName ? ` · Division ${s.divisionName}` : ''}</option>)}</Select></Field>
+      <StickyHeader title="Attendance" description="Everyone starts as present — mark the exceptions. Tip: focus a row and press P, A or L; ↑ ↓ to move."
+        actions={<Button loading={submit.isPending} disabled={!students.length || !date} onClick={() => submit.mutate()}><Save className="h-4 w-4" />{existing.data?.submitted ? 'Update attendance' : 'Save attendance'}</Button>} />
+      <Card className="mb-4"><CardContent className="grid gap-3 sm:grid-cols-2 sm:grid-cols-[2fr_1fr_1fr]">
+        <Field label="Subject"><Select value={entryKey} onChange={(e) => {setEntryKey(e.target.value);setBatchId('');}}>{(subjects.data || []).map((s) => <option key={`${s.id}:${s.divisionId || 0}`} value={`${s.id}:${s.divisionId || 0}`}>{s.code} · {s.name} — {s.dept_code} S{s.semester}{s.divisionName ? ` · Division ${s.divisionName}` : ''}</option>)}</Select></Field>
         <Field label="Date"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Period / slot"><Select value={slot} onChange={(e) => setSlot(e.target.value)}>{Array.from({ length: 8 }, (_, i) => <option key={i} value={i + 1}>Period {i + 1}</option>)}</Select></Field>
-        <div className="flex items-end"><Button className="w-full" loading={submit.isPending} disabled={!students.length || !date} onClick={() => submit.mutate()}><Save className="h-4 w-4" />{existing.data?.submitted ? 'Update' : 'Submit'}</Button></div>
+        {!!batches.data?.length && <Field label="Session roster"><Select value={batchId} onChange={e=>setBatchId(e.target.value)}>
+          <option value="">Theory / whole class</option>{batches.data.map(b=><option key={b.id} value={b.id}>Practical batch {b.batchKey} · {b.students} students</option>)}
+        </Select></Field>}
       </CardContent></Card>
 
       {existing.data?.submitted && <p className="mb-3 rounded-md bg-primary/10 px-3 py-2 text-xs text-primary">Attendance for this period was already submitted — edits will update it.</p>}
-      {roster.isLoading || existing.isLoading ? <Skeleton className="h-96" /> : !students.length ? <EmptyState title="No students in this class" /> : (
+      {roster.isError || existing.isError ? <ErrorBox error={roster.error || existing.error} /> : roster.isLoading || existing.isLoading ? <Skeleton className="h-96" /> : !students.length ? <EmptyState title="No students in this class" /> : (
         <Card>
           <div className="flex flex-wrap items-center gap-3 border-b p-3">
             <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input className="w-56 pl-8" placeholder="Find student…" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>

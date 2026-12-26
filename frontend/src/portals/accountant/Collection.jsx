@@ -11,7 +11,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { PageHeader, EmptyState, Stat, Skeleton } from '@/components/ui/misc';
-import { cn, fmtDate, fmtDateTime, money, newIdempotencyKey } from '@/lib/utils';
+import { cn, fmtDate, fmtDateTime, money, newIdempotencyKey, num } from '@/lib/utils';
 
 export default function Collection() {
   const toast = useToast(); const qc = useQueryClient(); const { site } = useSite();
@@ -27,6 +27,8 @@ export default function Collection() {
   const results = useQuery({ queryKey: ['acc', 'students', dq], queryFn: () => api.get('/accountant/students', { q: dq }), enabled: dq.length >= 2 });
   const invoices = useQuery({ queryKey: ['acc', 'invoices', student?.id], queryFn: () => api.get(`/accountant/students/${student.id}/invoices`), enabled: !!student });
 
+  // college-wide dues; hidden if the defaulter module is off
+  const dues = useQuery({ queryKey: ['acc', 'defaulters', 'summary'], queryFn: () => api.get('/accountant/defaulters', { overdueOnly: '0', page: 1, pageSize: 1 }), retry: false });
   const collect = useMutation({
     mutationFn: () => api.post('/accountant/collect', { invoiceId: inv.id, amount: +f.amount, mode: f.mode, ...(f.reference && { reference: f.reference }) }, { headers: { 'Idempotency-Key': key.current } }),
     onSuccess: (r) => { setReceipt({ ...r, student, invoice: inv, mode: f.mode }); setInv(null); key.current = newIdempotencyKey(); qc.invalidateQueries({ queryKey: ['acc'] }); },
@@ -38,6 +40,7 @@ export default function Collection() {
   return (
     <>
       <PageHeader title="Counter collection" description="Find a student, pick an invoice, take payment and print the receipt." />
+      {dues.data && !student && <div className="mb-4 grid gap-4 sm:grid-cols-2"><Stat label="Students with dues" value={num(dues.data.totals.students)} tone="warning" /><Stat label="Total pending" value={money(dues.data.totals.due)} tone="danger" /></div>}
       <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
         <Card className="self-start">
           <CardHeader><CardTitle>Find student</CardTitle></CardHeader>
@@ -49,7 +52,7 @@ export default function Collection() {
               {results.data?.map((s) => (
                 <li key={s.id}><button onClick={() => setStudent(s)} className={cn('flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted/60', student?.id === s.id && 'bg-primary/10')}>
                   <div className="min-w-0"><p className="truncate text-sm font-medium">{s.full_name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.enrollment_no} · {s.dept_code} S{s.semester}</p></div>
-                  <Badge tone={s.outstanding > 0 ? 'warning' : 'success'}>{s.outstanding > 0 ? money(s.outstanding) : 'clear'}</Badge>
+                  <Badge tone={s.outstanding > 0 ? 'warning' : 'success'}>{s.outstanding > 0 ? money(s.outstanding) : 'Clear'}</Badge>
                 </button></li>
               ))}
             </ul>
