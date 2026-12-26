@@ -28,6 +28,7 @@ export const config = {
   workers: env.CLUSTER_WORKERS === 'max' ? 'max' : num(env.CLUSTER_WORKERS, 1),
   trustProxy: num(env.TRUST_PROXY, 0),
   corsOrigins: (env.CORS_ORIGINS || 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
+  demoAccessCode: env.DEMO_ACCESS_CODE || '',
   uploadsDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../uploads'),
   frontendDist: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../frontend/dist'),
 

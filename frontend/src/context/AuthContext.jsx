@@ -10,8 +10,8 @@ export function AuthProvider({ children }) {
   const [state, setState] = useState(() => session.get());
   useEffect(() => onSessionChange(setState), []);
 
-  const login = useCallback(async (identifier, password) => {
-    const r = await api.post('/auth/login', { identifier, password });
+  const login = useCallback(async (identifier, password, demoAccessCode) => {
+    const r = await api.post('/auth/login', { identifier, password, ...(demoAccessCode ? { demoAccessCode } : {}) });
     session.set({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user });
     return r.user;
   }, []);

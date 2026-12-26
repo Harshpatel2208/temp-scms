@@ -18,6 +18,7 @@ export default function Login() {
   const loc = useLocation();
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
+  const [demoAccessCode, setDemoAccessCode] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -28,7 +29,7 @@ export default function Login() {
     e.preventDefault();
     setBusy(true); setErr(null);
     try {
-      const u = await login(id.trim(), pw);
+      const u = await login(id.trim(), pw, demoAccessCode);
       nav(u.mustChangePassword ? '/force-password' : loc.state?.from?.startsWith(`/${rolePath(u.role)}`) ? loc.state.from : roleHome(u.role), { replace: true });
     } catch (e2) { setErr(e2); } finally { setBusy(false); }
   };
@@ -78,14 +79,19 @@ export default function Login() {
             <Button type="submit" className="w-full" size="lg" loading={busy} disabled={!id || !pw}>Sign in</Button>
           </form>
           <p className="text-xs text-muted-foreground">First time here? Use the one-time password issued by your administrator — you will be asked to set a new one.</p>
-          {import.meta.env.DEV && (
-            <div className="rounded-lg border border-dashed p-3">
-              <p className="mb-2 flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-accent" /> Demo accounts <span className="font-normal text-muted-foreground">(password Demo@12345)</span></p>
-              <div className="flex flex-wrap gap-1.5">
-                {DEMO.map(([label, u]) => <button key={u} type="button" onClick={() => { setId(u); setPw('Demo@12345'); }} className="rounded-md border bg-card px-2 py-1 text-xs hover:bg-muted">{label}</button>)}
-              </div>
+          <div className="rounded-lg border border-dashed p-3">
+            <p className="mb-2 flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-accent" /> Demo accounts <span className="font-normal text-muted-foreground">(team code required on the live site)</span></p>
+            <div className="flex flex-wrap gap-1.5">
+              {DEMO.map(([label, u]) => <button key={u} type="button" onClick={() => {
+                let code = '';
+                if (!import.meta.env.DEV) {
+                  code = window.prompt('Enter the 6-digit team demo code') || '';
+                  if (!/^\d{6}$/.test(code)) { setErr(new Error('Enter the 6-digit team demo code.')); return; }
+                }
+                setErr(null); setId(u); setPw('Demo@12345'); setDemoAccessCode(code);
+              }} className="rounded-md border bg-card px-2 py-1 text-xs hover:bg-muted">{label}</button>)}
             </div>
-          )}
+          </div>
         </div>
       </section>
     </div>

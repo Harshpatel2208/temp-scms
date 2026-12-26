@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { query, audit } from '../db.js';
@@ -22,6 +23,13 @@ const loginLimiter = limiter({
 
 // Timing-equaliser: compare against this when the account does not exist
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', config.auth.bcryptRounds);
+const DEMO_LOGIN_IDS = new Set(['admin', 'emp1001', '24cse0001', 'acc01', 'lab1001']);
+
+function validDemoAccessCode(candidate) {
+  const expected = config.demoAccessCode;
+  if (!/^\d{6}$/.test(expected) || !/^\d{6}$/.test(candidate || '')) return false;
+  return timingSafeEqual(Buffer.from(candidate), Buffer.from(expected));
+}
 
 const publicUser = async (u) => ({
   id: u.id,
@@ -38,9 +46,9 @@ const publicUser = async (u) => ({
 r.post(
   '/login',
   loginLimiter,
-  validate({ body: strictObj({ identifier: z.string().trim().min(1).max(160), password: z.string().min(1).max(200) }) }),
+  validate({ body: strictObj({ identifier: z.string().trim().min(1).max(160), password: z.string().min(1).max(200), demoAccessCode: z.string().regex(/^\d{6}$/).optional() }) }),
   asyncHandler(async (req, res) => {
-    const { identifier, password } = req.body;
+    const { identifier, password, demoAccessCode } = req.body;
     const { rows } = await query(
       `SELECT * FROM users WHERE lower(login_id) = lower($1) OR lower(email) = lower($1) LIMIT 1`,
       [identifier],
@@ -63,6 +71,11 @@ r.post(
         );
       }
       throw invalid;
+    }
+    // Demo credentials are public in the UI, so production logins for these seeded accounts
+    // require a server-side team code. Keep the code in Render env, never in the frontend bundle.
+    if (config.isProd && DEMO_LOGIN_IDS.has(String(user.login_id).toLowerCase()) && !validDemoAccessCode(demoAccessCode)) {
+      throw new HttpError(401, 'The team demo access code is incorrect.', { code: 'BAD_DEMO_ACCESS_CODE' });
     }
     // Status is only revealed after the correct password was supplied
     if (user.status === 'pending') throw new HttpError(403, 'Your account is awaiting verification by the administrator.', { code: 'PENDING' });
