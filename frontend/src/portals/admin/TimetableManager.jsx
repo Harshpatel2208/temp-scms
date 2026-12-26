@@ -139,10 +139,10 @@ export default function TimetableManager() {
         actions={<Button onClick={() => { setTab('schedule'); gen.mutate({ commit: false }); }} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Select value={deptId} onChange={(e) => { const nextDept = e.target.value; setDeptId(nextDept); const firstSemester = classes.data.find((c) => String(c.deptId) === nextDept)?.semester; setSemester(firstSemester ? String(firstSemester) : ''); }} className="w-48" aria-label="Department">
+        <Select value={deptId} onChange={(e) => { const nextDept = e.target.value; setDeptId(nextDept); const firstSemester = classes.data.find((c) => String(c.deptId) === nextDept)?.semester; setSemester(firstSemester ? String(firstSemester) : ''); }} className="w-32" aria-label="Department">
           {departments.map((d) => <option key={d.deptId} value={d.deptId}>{d.deptCode}</option>)}
         </Select>
-        <Select value={semester} onChange={(e) => setSemester(e.target.value)} className="w-44" aria-label="Semester" disabled={!semesters.length}>
+        <Select value={semester} onChange={(e) => setSemester(e.target.value)} className="w-36" aria-label="Semester" disabled={!semesters.length}>
           {semesters.map((c) => <option key={`${c.deptId}-${c.semester}`} value={c.semester}>Semester {c.semester}</option>)}
         </Select>
         <Tabs value={tab} onChange={setTab} items={[{ value: 'teachers', label: '1. Who teaches what', icon: Users }, { value: 'schedule', label: '2. Build timetable', icon: Wand2 }, { value: 'review', label: '3. Review', icon: Sparkles, count: sugg.data?.suggestions.length || undefined }, ...(access.data?.isHod ? [{ value: 'permissions', label: '4. Permissions', icon: ShieldCheck }] : [])]} />
