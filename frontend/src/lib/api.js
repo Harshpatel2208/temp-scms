@@ -57,8 +57,8 @@ export const api = {
   patch: (url, body) => request('PATCH', url, { body }),
   del: (url) => request('DELETE', url),
   upload: (url, file, query) => { const f = new FormData(); f.append('file', file); return request('POST', url, { form: f, query }); },
-  download: async (url, filename) => {
-    const blob = await request('GET', url, { blob: true });
+  download: async (url, filename, query) => {
+    const blob = await request('GET', url, { blob: true, query });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = filename;

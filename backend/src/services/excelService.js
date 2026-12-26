@@ -78,6 +78,41 @@ export function buildTemplate(kind) {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
+/** One class-wide workbook: one row per active student and one mark column per configured exam. */
+export function buildSemesterMarksTemplate({ departmentCode, semester, students, exams }) {
+  if (!students?.length) throw new HttpError(400, 'No active students found for this department and semester');
+  if (!exams?.length) throw new HttpError(400, 'No exams are configured for this class yet');
+  if (students.length > config.excelMaxRows) throw new HttpError(413, `Too many students for one workbook (max ${config.excelMaxRows})`);
+
+  const examColumns = exams.map((exam) => ({
+    field: `MARKS_${exam.id}`,
+    header: `MARKS_${exam.id} | ${exam.subject_code} | ${exam.subject_name} | ${exam.name} (${exam.kind}, max ${exam.max_marks})`,
+    exam,
+  }));
+  const headers = ['enrollment_no', 'student_name', ...examColumns.map((x) => x.header)];
+  const rows = students.map((student) => [safeCell(student.enrollment_no), safeCell(student.full_name), ...examColumns.map(() => '')]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = [{ wch: 20 }, { wch: 30 }, ...examColumns.map(() => ({ wch: 36 }))];
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: students.length, c: headers.length - 1 } }) };
+
+  const guide = XLSX.utils.aoa_to_sheet([
+    ['Instructions'],
+    [`Class: ${departmentCode} · Semester ${semester}`],
+    ['The Marks sheet includes all active students and every configured exam for this class.'],
+    ['Keep the header row and enrollment numbers unchanged. Enter numeric marks only in MARKS columns.'],
+    ['Blank mark cells are skipped, so existing marks stay unchanged. Enter 0 to save zero marks.'],
+    ['Each column shows its subject code, exam name, exam type, and maximum marks. Marks cannot exceed that maximum.'],
+    [`Maximum ${config.excelMaxRows} student rows per file.`],
+    ['SPI and CPI are calculated by the portal after all required exams are marked and published. Do not edit them in this workbook.'],
+    ['The portal validates the entire workbook before saving. If any row has an error, nothing is imported.'],
+  ]);
+  guide['!cols'] = [{ wch: 112 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Marks');
+  XLSX.utils.book_append_sheet(wb, guide, 'Instructions');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
 /** .xlsx files are ZIP containers: check the magic bytes rather than trusting the extension. */
 export const looksLikeXlsx = (buf) => buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
 
@@ -132,4 +167,71 @@ export function parseWorkbook(buffer, kind, { maxRows = config.excelMaxRows } = 
     rows.push({ row: rowNo, ...parsed.data });
   });
   return { rows, errors };
+}
+
+/** Parses a class-wide template against the current exam list; blank score cells are left untouched. */
+export function parseSemesterMarksWorkbook(buffer, exams, { maxRows = config.excelMaxRows } = {}) {
+  if (!looksLikeXlsx(buffer)) throw new HttpError(415, 'Upload a valid .xlsx file', { code: 'BAD_FILE' });
+  let wb;
+  try {
+    wb = XLSX.read(buffer, { type: 'buffer', cellDates: true, cellFormula: true, cellHTML: false, cellStyles: false, sheetRows: maxRows + 2 });
+  } catch {
+    throw new HttpError(400, 'The workbook could not be read', { code: 'BAD_FILE' });
+  }
+  const ws = wb.Sheets.Marks || wb.Sheets[wb.SheetNames[0]];
+  if (!ws) throw new HttpError(400, 'Workbook is empty', { code: 'BAD_FILE' });
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: false });
+  const headers = (aoa[0] || []).map((h) => String(h).trim());
+  if (headers[0]?.toLowerCase() !== 'enrollment_no' || headers[1]?.toLowerCase() !== 'student_name') {
+    throw new HttpError(400, 'Missing enrollment_no or student_name header. Download a fresh semester marks template.', { code: 'BAD_HEADER' });
+  }
+  const columns = [];
+  const seenExams = new Set();
+  for (let col = 2; col < headers.length; col++) {
+    const match = headers[col].match(/^MARKS_(\d+)\s\|/i);
+    if (!match) throw new HttpError(400, `Unexpected header in column ${col + 1}. Keep the downloaded headers unchanged.`, { code: 'BAD_HEADER' });
+    const examId = Number(match[1]);
+    if (seenExams.has(examId)) throw new HttpError(400, `Duplicate exam column for exam ${examId}`, { code: 'BAD_HEADER' });
+    seenExams.add(examId);
+    columns.push({ col, examId, field: `marks_${examId}` });
+  }
+  const expected = new Set(exams.map((e) => Number(e.id)));
+  if (seenExams.size !== expected.size || [...expected].some((id) => !seenExams.has(id))) {
+    throw new HttpError(400, 'The class exams have changed since this template was downloaded. Download a fresh template.', { code: 'STALE_TEMPLATE' });
+  }
+  const body = aoa.slice(1);
+  if (body.length > maxRows) throw new HttpError(413, `Too many rows (max ${maxRows})`, { code: 'TOO_MANY_ROWS' });
+  if (!body.length) throw new HttpError(400, 'No student rows found', { code: 'EMPTY' });
+  const rows = [];
+  const errors = [];
+  const seenStudents = new Set();
+  let entered = 0;
+  body.forEach((cells, idx) => {
+    const rowNo = idx + 2;
+    const enrollmentNo = String(cells[0] ?? '').trim();
+    const entries = [];
+    for (const column of columns) {
+      const address = XLSX.utils.encode_cell({ r: idx + 1, c: column.col });
+      const cell = ws[address];
+      if (cell?.f) {
+        errors.push({ row: rowNo, field: column.field, message: 'Enter a number, not a formula' });
+        continue;
+      }
+      const value = cells[column.col];
+      if (value === '' || value == null) continue;
+      const marks = Number(value);
+      if (!Number.isFinite(marks) || marks < 0) errors.push({ row: rowNo, field: column.field, message: 'Enter a non-negative number or leave blank' });
+      else { entries.push({ examId: column.examId, marks }); entered++; }
+    }
+    if (!enrollmentNo) {
+      if (entries.length) errors.push({ row: rowNo, field: 'enrollment_no', message: 'Enrollment number is required when entering marks' });
+      return;
+    }
+    const key = enrollmentNo.toLowerCase();
+    if (seenStudents.has(key)) { errors.push({ row: rowNo, field: 'enrollment_no', message: `Duplicate in file: ${enrollmentNo}` }); return; }
+    seenStudents.add(key);
+    rows.push({ row: rowNo, enrollmentNo, entries });
+  });
+  if (!entered && !errors.length) errors.push({ row: 1, field: 'marks', message: 'Enter at least one mark before uploading' });
+  return { rows, errors, entered };
 }

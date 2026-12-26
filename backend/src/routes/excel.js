@@ -3,17 +3,18 @@ import { z } from 'zod';
 import { query, withTransaction, audit } from '../db.js';
 import { asyncHandler, HttpError, badRequest } from '../utils.js';
 import { authenticate } from '../middleware/auth.js';
-import { requireRole, assertExamAccess } from '../middleware/rbac.js';
+import { assertExamAccess } from '../middleware/rbac.js';
 import { userLimiter, uploadExcel, limiter } from '../middleware/limits.js';
 import { validate } from '../middleware/validate.js';
-import { buildTemplate, parseWorkbook } from '../services/excelService.js';
+import { buildTemplate, buildSemesterMarksTemplate, parseWorkbook, parseSemesterMarksWorkbook } from '../services/excelService.js';
 import { createUser, prepareCredentials } from '../services/onboardingService.js';
 import { requireModule } from '../services/themeService.js';
 
 const r = Router();
 r.use(authenticate(), userLimiter);
 
-const kindParam = z.object({ kind: z.enum(['students', 'professors', 'marks']) });
+const kindParam = z.object({ kind: z.enum(['students', 'professors', 'marks', 'semester-marks']) });
+const classQuery = z.object({ deptId: z.coerce.number().int().positive().optional(), semester: z.coerce.number().int().min(1).max(12).optional() });
 const importLimiter = limiter({ windowMs: 60_000, limit: 10, keyGenerator: (req) => req.user.id, message: { error: 'Too many imports, wait a minute.' } });
 
 // Everyone allowed to import a kind may also download its template
@@ -24,15 +25,37 @@ const roleGuard = (req, _res, next) => {
   next();
 };
 
+async function semesterMarksContext(deptId, semester) {
+  if (!deptId || !semester) throw badRequest('Choose a department and semester');
+  const { rows: departments } = await query('SELECT id, code FROM departments WHERE id=$1', [deptId]);
+  if (!departments[0]) throw badRequest('Department not found');
+  const { rows: students } = await query(
+    `SELECT sp.enrollment_no, u.id AS user_id, u.full_name FROM student_profiles sp JOIN users u ON u.id=sp.user_id
+      WHERE sp.dept_id=$1 AND sp.semester=$2 AND u.status='active' ORDER BY lower(sp.enrollment_no)`, [deptId, semester]);
+  const { rows: exams } = await query(
+    `SELECT e.id, e.name, e.kind, e.max_marks, s.code AS subject_code, s.name AS subject_name
+       FROM exams e JOIN subjects s ON s.id=e.subject_id
+      WHERE s.dept_id=$1 AND s.semester=$2
+      ORDER BY s.code, CASE e.kind WHEN 'midterm' THEN 1 WHEN 'endsem' THEN 2 WHEN 'practical' THEN 3 ELSE 4 END, e.name, e.id`, [deptId, semester]);
+  return { departmentCode: departments[0].code, semester, students, exams };
+}
+
 r.get(
   '/template/:kind',
-  validate({ params: kindParam }),
+  validate({ params: kindParam, query: classQuery }),
   roleGuard,
   asyncHandler(async (req, res) => {
-    const buf = buildTemplate(req.params.kind);
+    const { kind } = req.params;
+    let buf;
+    let filename = `${kind}_template.xlsx`;
+    if (kind === 'semester-marks') {
+      const context = await semesterMarksContext(req.query.deptId, req.query.semester);
+      buf = buildSemesterMarksTemplate(context);
+      filename = `marks_${context.departmentCode}_semester_${context.semester}.xlsx`;
+    } else buf = buildTemplate(kind);
     res.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="${req.params.kind}_template.xlsx"`,
+      'Content-Disposition': `attachment; filename="${filename}"`,
       'Cache-Control': 'no-store',
     });
     res.send(buf);
@@ -44,11 +67,12 @@ r.get(
  * All-or-nothing: if ANY row is invalid, nothing is written and every error is returned.
  *   ?dryRun=1  validates only.
  *   marks:  ?examId=<id> required.
+ *   semester-marks: ?deptId=<id>&semester=<n> imports every configured exam for that class.
  */
 r.post(
   '/import/:kind',
   importLimiter,
-  validate({ params: kindParam, query: z.object({ examId: z.coerce.number().int().positive().optional(), dryRun: z.enum(['0', '1']).default('0') }) }),
+  validate({ params: kindParam, query: z.object({ examId: z.coerce.number().int().positive().optional(), deptId: z.coerce.number().int().positive().optional(), semester: z.coerce.number().int().min(1).max(12).optional(), dryRun: z.enum(['0', '1']).default('0') }) }),
   roleGuard,
   (req, res, next) => {
     // module toggle for admin imports
@@ -60,6 +84,46 @@ r.post(
     if (!req.file) throw badRequest('No file uploaded (field name must be "file")');
     const kind = req.params.kind;
     const dryRun = req.query.dryRun === '1';
+
+    if (kind === 'semester-marks') {
+      const context = await semesterMarksContext(req.query.deptId, req.query.semester);
+      const { rows, errors } = parseSemesterMarksWorkbook(req.file.buffer, context.exams);
+      const studentsByEnrollment = new Map(context.students.map((s) => [s.enrollment_no.toLowerCase(), s]));
+      const examsById = new Map(context.exams.map((e) => [Number(e.id), e]));
+      const good = [];
+      for (const row of rows) {
+        const student = studentsByEnrollment.get(row.enrollmentNo.toLowerCase());
+        if (!student) {
+          errors.push({ row: row.row, field: 'enrollment_no', message: `${row.enrollmentNo} is not an active student in ${context.departmentCode} semester ${context.semester}` });
+          continue;
+        }
+        for (const entry of row.entries) {
+          const exam = examsById.get(entry.examId);
+          if (!exam) errors.push({ row: row.row, field: `marks_${entry.examId}`, message: 'This exam is no longer part of the selected class' });
+          else if (entry.marks > Number(exam.max_marks)) errors.push({ row: row.row, field: `marks_${entry.examId}`, message: `Exceeds maximum ${exam.max_marks} for ${exam.subject_code}` });
+          else good.push({ studentId: student.user_id, enrollmentNo: student.enrollment_no, examId: entry.examId, marks: entry.marks });
+        }
+      }
+      if (errors.length) return res.status(422).json({ error: 'Import rejected — fix the listed rows', errors });
+      if (!good.length) throw badRequest('Enter at least one mark before uploading');
+      const studentCount = new Set(good.map((x) => x.studentId)).size;
+      const examIds = [...new Set(good.map((x) => x.examId))];
+      if (dryRun) return res.json({ dryRun: true, valid: good.length, students: studentCount, exams: examIds.length });
+      await withTransaction(async (c) => {
+        for (const examId of examIds) {
+          const entries = good.filter((x) => x.examId === examId);
+          await c.query(
+            `INSERT INTO marks (exam_id, student_id, marks, entered_by)
+             SELECT $1, s, m, $4 FROM unnest($2::uuid[], $3::numeric[]) AS t(s, m)
+             ON CONFLICT (exam_id, student_id) DO UPDATE SET marks=EXCLUDED.marks, entered_by=EXCLUDED.entered_by, updated_at=now()`,
+            [examId, entries.map((x) => x.studentId), entries.map((x) => x.marks), req.user.id],
+          );
+        }
+      });
+      await audit(req.user.id, 'marks.import.semester', 'department', req.query.deptId, { semester: req.query.semester, students: studentCount, exams: examIds.length, marks: good.length });
+      return res.status(201).json({ imported: good.length, students: studentCount, exams: examIds.length });
+    }
+
     const { rows, errors } = parseWorkbook(req.file.buffer, kind);
 
     /* ------------------------------ marks ------------------------------ */
