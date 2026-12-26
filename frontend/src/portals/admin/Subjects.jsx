@@ -16,6 +16,8 @@ export default function Subjects() {
   const [deptId, setDeptId] = useState(''); const [semester, setSemester] = useState('');
   const list = useQuery({ queryKey: ['admin', 'subjects', deptId, semester], queryFn: () => api.get('/admin/subjects', { deptId, semester }) });
   const depts = useQuery({ queryKey: ['admin', 'departments'], queryFn: () => api.get('/admin/departments') });
+  const classOptions = useQuery({ queryKey: ['tt', 'classes', true], queryFn: () => api.get('/timetable/classes', { all: 1 }) });
+  const semesters = [...new Set((classOptions.data || []).filter((c) => (!deptId || String(c.deptId) === deptId) && c.subjects > 0).map((c) => c.semester))].sort((a, b) => a - b);
   const blank = { deptId: '', code: '', name: '', semester: 1, credits: 3, weeklyPeriods: 3, lectureHours: 3, labHours: 0, labType: '', kind:'core', practicalBatchCount:3 };
   const [open, setOpen] = useState(false); const [f, setF] = useState(blank);
   const [editing, setEditing] = useState(null);
@@ -48,7 +50,7 @@ export default function Subjects() {
     <>
       <PageHeader title="Subjects" description="Manage subjects and weekly lecture and lab hours." actions={<Button onClick={() => { setEditing(null); setF(blank); setOpen(true); }}><Plus className="h-4 w-4" />New subject</Button>} />
       <DataTable columns={cols} data={list.data} loading={list.isLoading} pageSize={12} searchPlaceholder="Find subject…"
-        toolbar={<div className="flex gap-2"><Select className="w-40" value={deptId} onChange={(e) => setDeptId(e.target.value)} aria-label="Department"><option value="">All departments</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select><Select className="w-36" value={semester} onChange={(e) => setSemester(e.target.value)} aria-label="Semester"><option value="">All semesters</option>{Array.from({ length: 8 }, (_, i) => <option key={i} value={i + 1}>Semester {i + 1}</option>)}</Select></div>} />
+        toolbar={<div className="flex gap-2"><Select className="w-40" value={deptId} onChange={(e) => { setDeptId(e.target.value); setSemester(''); }} aria-label="Department"><option value="">All departments</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select><Select className="w-36" value={semester} onChange={(e) => setSemester(e.target.value)} aria-label="Semester" disabled={classOptions.isLoading}><option value="">All semesters</option>{semesters.map((n) => <option key={n} value={n}>Semester {n}</option>)}</Select></div>} />
       <Dialog open={open} onClose={() => setOpen(false)} title={editing ? 'Edit subject' : 'New subject'} footer={<Button loading={create.isPending} disabled={!f.deptId || !f.code || !f.name || !Number.isInteger(+f.lectureHours) || +f.lectureHours < 1 || +f.lectureHours > 12 || !Number.isInteger(+f.labHours) || +f.labHours < 0 || +f.labHours > 24 || +f.labHours % 2 !== 0} onClick={() => create.mutate()}>{editing ? 'Save' : 'Create'}</Button>}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Department"><Select value={f.deptId} onChange={s('deptId')}><option value="">Select…</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select></Field>

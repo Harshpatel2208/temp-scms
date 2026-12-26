@@ -51,7 +51,8 @@ export default function TimetableManager() {
   const toast = useToast(); const qc = useQueryClient();
   const classes = useQuery({ queryKey: ['tt', 'classes'], queryFn: () => api.get('/timetable/classes'), retry: false });
   const access = useQuery({ queryKey: ['tt', 'perm-me'], queryFn: () => api.get('/timetable/permissions/me'), retry: false });
-  const [clsKey, setClsKey] = useState('');
+  const [deptId, setDeptId] = useState('');
+  const [semester, setSemester] = useState('');
   const [tab, setTab] = useState('schedule');
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -60,9 +61,13 @@ export default function TimetableManager() {
   const [adding, setAdding] = useState(null);
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
 
-  const cls = classes.data?.find((c) => `${c.deptId}-${c.semester}` === clsKey);
+  const departments = [...new Map((classes.data || []).map((c) => [c.deptId, c])).values()];
+  const semesters = (classes.data || []).filter((c) => String(c.deptId) === deptId);
+  const cls = semesters.find((c) => String(c.semester) === semester);
+  const clsKey = cls ? `${cls.deptId}-${cls.semester}` : '';
   const hodDeptCode = classes.data?.find((c) => c.deptId === access.data?.hodDeptId)?.deptCode || 'your department';
-  useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
+  useEffect(() => { if (!deptId && departments[0]) setDeptId(String(departments[0].deptId)); }, [classes.data, deptId]);
+  useEffect(() => { if (!semester && semesters[0]) setSemester(String(semesters[0].semester)); }, [classes.data, deptId, semester]);
   useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
 
   const saved = useQuery({ queryKey: ['tt', 'slots', divId], queryFn: () => api.get('/timetable/slots', { divisionId: divId }), enabled: !!divId });
@@ -134,7 +139,12 @@ export default function TimetableManager() {
         actions={<Button onClick={() => { setTab('schedule'); gen.mutate({ commit: false }); }} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
+        <Select value={deptId} onChange={(e) => { const nextDept = e.target.value; setDeptId(nextDept); const firstSemester = classes.data.find((c) => String(c.deptId) === nextDept)?.semester; setSemester(firstSemester ? String(firstSemester) : ''); }} className="w-48" aria-label="Department">
+          {departments.map((d) => <option key={d.deptId} value={d.deptId}>{d.deptCode}</option>)}
+        </Select>
+        <Select value={semester} onChange={(e) => setSemester(e.target.value)} className="w-44" aria-label="Semester" disabled={!semesters.length}>
+          {semesters.map((c) => <option key={`${c.deptId}-${c.semester}`} value={c.semester}>Semester {c.semester}</option>)}
+        </Select>
         <Tabs value={tab} onChange={setTab} items={[{ value: 'teachers', label: '1. Who teaches what', icon: Users }, { value: 'schedule', label: '2. Build timetable', icon: Wand2 }, { value: 'review', label: '3. Review', icon: Sparkles, count: sugg.data?.suggestions.length || undefined }, ...(access.data?.isHod ? [{ value: 'permissions', label: '4. Permissions', icon: ShieldCheck }] : [])]} />
       </div>
       {tab === 'permissions' && access.data?.isHod ? <DelegatedPermissions deptId={access.data.hodDeptId} deptCode={hodDeptCode} /> : tab === 'teachers' ? (cls ? <TeachingAssignments cls={cls} /> : <Skeleton className="h-72" />) : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
