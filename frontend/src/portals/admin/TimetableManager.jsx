@@ -125,6 +125,7 @@ export default function TimetableManager() {
   if (classes.error) return <EmptyState icon={AlertTriangle} title="You can’t manage timetables" hint="Ask the administrator to give you timetable permission." />;
   if (!classes.data.length) return access.data?.isHod ? <><PageHeader title="Timetable manager" description="Manage timetable editing access within your department." /><DelegatedPermissions deptId={access.data.hodDeptId} deptCode="your department" /></> : <EmptyState title="No classes found" hint="Create departments and subjects first." />;
   const divisions = cls?.divisions || [];
+  const currentDivision = divisions.find((d) => d.id === divId);
   const needed = subjects.data?.reduce((a, s) => a + (s.teachers?.some((t) => t.divisionId === divId) ? s.weekly : 0), 0) || 0;
 
   return (
@@ -141,9 +142,9 @@ export default function TimetableManager() {
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
         </div>}
-        {tab === 'schedule' && divId && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
-          <Badge tone="primary">Fixed classroom · {rooms.data?.find(r=>r.id===divisions.find(d=>d.id===divId)?.fixedRoomId)?.name || 'Not assigned'}</Badge>
-          <FixedClassroomPicker division={divisions.find(d=>d.id===divId)} />
+        {tab === 'schedule' && currentDivision && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+          <Badge tone="primary">Fixed classroom · {rooms.data?.find(r=>r.id===currentDivision.fixedRoomId)?.name || 'Not assigned'}</Badge>
+          <FixedClassroomPicker division={currentDivision} />
         </div>}
 
         {preview && (
