@@ -127,7 +127,7 @@ r.get('/classes', staff, validate({ query: z.object({ all: z.enum(['0', '1']).de
   const depts = await tt.managedDepts(pool, req.user);
   if (depts !== 'all' && !depts.length) throw forbidden('You have not been given permission to manage timetables', 'TIMETABLE_FORBIDDEN');
   const { rows } = await query(
-    `SELECT d.id AS "deptId", d.code AS "deptCode", d.name AS "deptName", c.semester,
+    `SELECT d.id AS "deptId", d.code AS "deptCode", d.name AS "deptName", c.semester, pr.duration_semesters AS "durationSemesters",
             COALESCE((SELECT json_agg(json_build_object('id',dv.id,'name',dv.name,'fixedRoomId',dv.fixed_classroom_id,'mentorId',dv.mentor_id,'mentorName',(SELECT full_name FROM users WHERE id=dv.mentor_id),'students',(SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id),
                        'slots',(SELECT count(*) FROM timetable_slots t WHERE t.division_id=dv.id)) ORDER BY dv.name)
                       FROM divisions dv WHERE dv.dept_id=d.id AND dv.semester=c.semester),'[]') AS divisions,
@@ -135,9 +135,10 @@ r.get('/classes', staff, validate({ query: z.object({ all: z.enum(['0', '1']).de
             (SELECT count(*) FROM student_profiles sp WHERE sp.dept_id=d.id AND sp.semester=c.semester)::int AS students
        FROM (SELECT dept_id, semester FROM subjects WHERE weekly_periods > 0 UNION   -- finished semesters kept on record (no periods) are not timetabled
              SELECT dept_id, semester FROM student_profiles UNION SELECT dept_id, semester FROM divisions
-             UNION SELECT dp.id, g FROM departments dp CROSS JOIN generate_series(1, 8) g WHERE $3::boolean) c      -- all=1: every semester 1-8, even with no data yet
+             UNION SELECT dp.id, g FROM departments dp CROSS JOIN generate_series(1, 12) g WHERE $3::boolean) c      -- all=1: every possible semester, even with no data yet
        JOIN departments d ON d.id=c.dept_id
-      WHERE ($1::boolean OR d.id = ANY($2::int[])) ORDER BY d.code, c.semester`,
+       CROSS JOIN LATERAL (SELECT COALESCE(MAX(p.duration_semesters), 8)::int AS duration_semesters FROM programs p WHERE p.dept_id=d.id AND p.active) pr
+      WHERE c.semester <= pr.duration_semesters AND ($1::boolean OR d.id = ANY($2::int[])) ORDER BY d.code, c.semester`,
     [depts === 'all', depts === 'all' ? [] : depts, req.query.all === '1']);
   res.json(rows);
 }));
