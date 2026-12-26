@@ -29,9 +29,12 @@ function WorkloadLimit({ teacher }) {
 /** Teaching staff in one place: who they are, what they teach in each division, whose class teacher they are. */
 export default function Teachers() {
   const nav = useNavigate();
-  const [dept, setDept] = useState(''); const [status, setStatus] = useState(''); const [open, setOpen] = useState(null);
+  const [dept, setDept] = useState(''); const [status, setStatus] = useState(''); const [order, setOrder] = useState('name'); const [open, setOpen] = useState(null);
   const depts = useQuery({ queryKey: ['admin', 'departments'], queryFn: () => api.get('/admin/departments') });
   const q = useQuery({ queryKey: ['admin', 'teachers', dept, status], queryFn: () => api.get('/admin/teachers', { deptId: dept, status }) });
+  const orderedTeachers = useMemo(() => [...(q.data || [])].sort((a, b) => order === 'department'
+    ? a.dept_code.localeCompare(b.dept_code) || a.full_name.localeCompare(b.full_name)
+    : a.full_name.localeCompare(b.full_name)), [q.data, order]);
   const t = q.data?.find((x) => x.id === open);
   const hod = useMutation({
     mutationFn: (isHod) => api.patch(`/admin/teachers/${t.id}/hod`, { isHod }),
@@ -54,9 +57,11 @@ export default function Teachers() {
     <>
       <PageHeader title="Teachers" description="All teaching staff, separate from subjects. Which teacher teaches which subject in each division is set in Timetable manager → Who teaches what."
         actions={<Button onClick={() => nav('/admin/users?role=professor')}><Plus className="h-4 w-4" />Add teacher</Button>} />
-      <DataTable columns={cols} data={q.data} loading={q.isLoading} pageSize={12} searchPlaceholder="Find teacher…" onRowClick={(x) => setOpen(x.id)}
+      <DataTable columns={cols} data={orderedTeachers} loading={q.isLoading} pageSize={12} searchPlaceholder="Find teacher…" onRowClick={(x) => setOpen(x.id)}
         toolbar={<div className="flex flex-wrap gap-2"><Select className="w-44" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department"><option value="">All departments</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select>
-          <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></Select><Button variant="outline" onClick={() => nav(`/admin/timetable?tab=teachers${dept ? `&deptId=${encodeURIComponent(dept)}` : ''}`)}><CalendarClock className="h-4 w-4" />Who teaches what</Button></div>} />
+          <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></Select>
+          <Select className="w-44" value={order} onChange={(e) => setOrder(e.target.value)} aria-label="Faculty order"><option value="name">Name · A–Z</option><option value="department">Department · name</option></Select>
+          <Button variant="outline" onClick={() => nav(`/admin/timetable?tab=teachers${dept ? `&deptId=${encodeURIComponent(dept)}` : ''}`)}><CalendarClock className="h-4 w-4" />Who teaches what</Button></div>} />
 
       {t && (
         <Dialog open onClose={() => setOpen(null)} title={t.full_name} className="max-w-xl" description={`${t.login_id} · ${t.dept_code}${t.designation ? ` · ${t.designation}` : ''}`}
