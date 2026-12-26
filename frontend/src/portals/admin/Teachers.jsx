@@ -32,9 +32,18 @@ export default function Teachers() {
   const [dept, setDept] = useState(''); const [status, setStatus] = useState(''); const [order, setOrder] = useState('name'); const [open, setOpen] = useState(null);
   const depts = useQuery({ queryKey: ['admin', 'departments'], queryFn: () => api.get('/admin/departments') });
   const q = useQuery({ queryKey: ['admin', 'teachers', dept, status], queryFn: () => api.get('/admin/teachers', { deptId: dept, status }) });
-  const orderedTeachers = useMemo(() => [...(q.data || [])].sort((a, b) => order === 'department'
-    ? a.dept_code.localeCompare(b.dept_code) || a.full_name.localeCompare(b.full_name)
-    : a.full_name.localeCompare(b.full_name)), [q.data, order]);
+  const orderedTeachers = useMemo(() => [...(q.data || [])].sort((a, b) => {
+    if (order === 'newest' || order === 'oldest') {
+      const aDate = a.joining_date ? new Date(a.joining_date).getTime() : 0;
+      const bDate = b.joining_date ? new Date(b.joining_date).getTime() : 0;
+      if (!aDate || !bDate) return (aDate ? -1 : bDate ? 1 : 0) || a.full_name.localeCompare(b.full_name);
+      return (order === 'newest' ? bDate - aDate : aDate - bDate) || a.full_name.localeCompare(b.full_name);
+    }
+    if (order === 'designation') return (a.designation || '').localeCompare(b.designation || '') || a.full_name.localeCompare(b.full_name);
+    if (order === 'name-desc') return b.full_name.localeCompare(a.full_name);
+    if (order === 'department') return a.dept_code.localeCompare(b.dept_code) || a.full_name.localeCompare(b.full_name);
+    return a.full_name.localeCompare(b.full_name);
+  }), [q.data, order]);
   const t = q.data?.find((x) => x.id === open);
   const hod = useMutation({
     mutationFn: (isHod) => api.patch(`/admin/teachers/${t.id}/hod`, { isHod }),
@@ -60,7 +69,7 @@ export default function Teachers() {
       <DataTable columns={cols} data={orderedTeachers} loading={q.isLoading} pageSize={12} searchPlaceholder="Find teacher…" onRowClick={(x) => setOpen(x.id)}
         toolbar={<div className="flex flex-wrap gap-2"><Select className="w-44" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department"><option value="">All departments</option>{(depts.data || []).map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select>
           <Select className="w-40" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></Select>
-          <Select className="w-44" value={order} onChange={(e) => setOrder(e.target.value)} aria-label="Faculty order"><option value="name">Name · A–Z</option><option value="department">Department · name</option></Select>
+          <Select className="w-44" value={order} onChange={(e) => setOrder(e.target.value)} aria-label="Faculty order"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="designation">Designation</option><option value="name">Name · A–Z</option><option value="name-desc">Name · Z–A</option></Select>
           <Button variant="outline" onClick={() => nav(`/admin/timetable?tab=teachers${dept ? `&deptId=${encodeURIComponent(dept)}` : ''}`)}><CalendarClock className="h-4 w-4" />Who teaches what</Button></div>} />
 
       {t && (
