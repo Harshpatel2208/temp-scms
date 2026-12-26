@@ -22,6 +22,9 @@ if (workers > 1 && cluster.isPrimary) {
   const { pool } = await import('./db.js');
   const { purgeIdempotencyKeys } = await import('./middleware/idempotency.js');
 
+  // Idempotent schema upgrade for deployments without an interactive SQL shell.
+  await pool.query('ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS designation_before_hod varchar(60)');
+
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy
   server.keepAliveTimeout = 65_000;
