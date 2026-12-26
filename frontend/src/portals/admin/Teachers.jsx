@@ -52,7 +52,7 @@ export default function Teachers() {
   const hod = useMutation({
     mutationFn: (isHod) => api.patch(`/admin/teachers/${t.id}/hod`, { isHod }),
     onSuccess: (result, isHod) => {
-      qc.setQueriesData({ queryKey: ['admin', 'teachers'] }, (teachers) => teachers?.map((teacher) => teacher.id === t.id ? { ...teacher, is_hod: result.isHod } : teacher));
+      qc.setQueriesData({ queryKey: ['admin', 'teachers'] }, (teachers) => teachers?.map((teacher) => teacher.id === t.id ? { ...teacher, is_hod: result.isHod, designation: result.designation } : teacher));
       qc.invalidateQueries({ queryKey: ['admin', 'teachers'] });
       qc.invalidateQueries({ queryKey: ['tt'] });
       toast.success(isHod ? 'HOD access enabled' : 'HOD access removed');

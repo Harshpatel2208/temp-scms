@@ -240,9 +240,20 @@ r.patch('/teachers/:id/workload', validate({ params: uuidParam, body: strictObj(
 
 r.patch('/teachers/:id/hod', validate({ params: uuidParam, body: strictObj({ isHod: z.boolean() }) }), asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `UPDATE professor_profiles pp SET is_hod=$2
+    `UPDATE professor_profiles pp
+        SET designation_before_hod = CASE
+              WHEN $2 AND NOT pp.is_hod THEN pp.designation
+              WHEN NOT $2 THEN NULL
+              ELSE pp.designation_before_hod
+            END,
+            designation = CASE
+              WHEN $2 THEN 'Head of Department'
+              WHEN pp.is_hod THEN COALESCE(pp.designation_before_hod, pp.designation)
+              ELSE pp.designation
+            END,
+            is_hod=$2
        FROM users u WHERE pp.user_id=$1 AND u.id=pp.user_id AND u.role='professor'
-       RETURNING pp.is_hod AS "isHod", pp.dept_id AS "deptId"`, [req.params.id, req.body.isHod]);
+       RETURNING pp.is_hod AS "isHod", pp.dept_id AS "deptId", pp.designation`, [req.params.id, req.body.isHod]);
   if (!rows[0]) throw notFound('Professor not found');
   await audit(req.user.id, req.body.isHod ? 'professor.hod.enable' : 'professor.hod.disable', 'professor', req.params.id, { deptId: rows[0].deptId });
   res.json(rows[0]);
