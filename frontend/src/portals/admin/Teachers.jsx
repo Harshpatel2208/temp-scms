@@ -29,6 +29,8 @@ function WorkloadLimit({ teacher }) {
 /** Teaching staff in one place: who they are, what they teach in each division, whose class teacher they are. */
 export default function Teachers() {
   const nav = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
   const [dept, setDept] = useState(''); const [status, setStatus] = useState(''); const [order, setOrder] = useState('name'); const [open, setOpen] = useState(null);
   const depts = useQuery({ queryKey: ['admin', 'departments'], queryFn: () => api.get('/admin/departments') });
   const q = useQuery({ queryKey: ['admin', 'teachers', dept, status], queryFn: () => api.get('/admin/teachers', { deptId: dept, status }) });
@@ -49,7 +51,12 @@ export default function Teachers() {
   const t = q.data?.find((x) => x.id === open);
   const hod = useMutation({
     mutationFn: (isHod) => api.patch(`/admin/teachers/${t.id}/hod`, { isHod }),
-    onSuccess: (_result, isHod) => { qc.invalidateQueries({ queryKey: ['admin', 'teachers'] }); qc.invalidateQueries({ queryKey: ['tt'] }); toast.success(isHod ? 'HOD access enabled' : 'HOD access removed'); },
+    onSuccess: (result, isHod) => {
+      qc.setQueriesData({ queryKey: ['admin', 'teachers'] }, (teachers) => teachers?.map((teacher) => teacher.id === t.id ? { ...teacher, is_hod: result.isHod } : teacher));
+      qc.invalidateQueries({ queryKey: ['admin', 'teachers'] });
+      qc.invalidateQueries({ queryKey: ['tt'] });
+      toast.success(isHod ? 'HOD access enabled' : 'HOD access removed');
+    },
     onError: (e) => toast.error(e.message),
   });
 
