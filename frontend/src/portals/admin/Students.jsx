@@ -38,11 +38,19 @@ function DetainDialog({ student, onClose }) {
 
 /** Every student, with a button that opens their complete record (all semesters, teachers, class teacher, fees, hostel, library …). */
 export default function Students() {
-  const [dept, setDept] = useState(''); const [sem, setSem] = useState(''); const [open, setOpen] = useState(null); const [hold, setHold] = useState(null);
+  const [dept, setDept] = useState(''); const [sem, setSem] = useState(''); const [order, setOrder] = useState('name-asc'); const [open, setOpen] = useState(null); const [hold, setHold] = useState(null);
   const depts = useQuery({ queryKey: ['admin', 'departments'], queryFn: () => api.get('/admin/departments') });
   const classOptions = useQuery({ queryKey: ['tt', 'classes', true], queryFn: () => api.get('/timetable/classes', { all: 1 }) });
   const semesters = [...new Set((classOptions.data || []).filter((c) => (!dept || String(c.deptId) === dept) && c.students > 0).map((c) => c.semester))].sort((a, b) => a - b);
   const q = useQuery({ queryKey: ['admin', 'students', dept, sem], queryFn: () => api.get('/admin/students', { deptId: dept, semester: sem }), placeholderData: keepPreviousData }); // keep the old rows on screen while a filter reloads
+  const orderedStudents = useMemo(() => [...(q.data || [])].sort((a, b) => {
+    const byName = a.full_name.localeCompare(b.full_name);
+    const byEnrollment = a.enrollment_no.localeCompare(b.enrollment_no, undefined, { numeric: true, sensitivity: 'base' });
+    if (order === 'name-desc') return -byName;
+    if (order === 'enrollment-asc') return byEnrollment;
+    if (order === 'enrollment-desc') return -byEnrollment;
+    return byName;
+  }), [q.data, order]);
   const cols = useMemo(() => [
     { header: 'Student', id: 'student', accessorFn: (x) => `${x.full_name} ${x.enrollment_no} ${x.academic_remark || ''}`, cell: ({ row: { original: x } }) => <div><p className="font-medium">{x.full_name}</p><p className="font-mono text-[11px] text-muted-foreground">{x.enrollment_no}</p></div> },
     { header: 'Dept', accessorKey: 'dept_code', cell: ({ getValue }) => <Badge tone="primary">{getValue()}</Badge> },
@@ -56,10 +64,11 @@ export default function Students() {
   return (
     <>
       <PageHeader title="Students" description="Open any student's complete record. A student's division is fixed for the whole degree; it changes only if you mark them detained and choose a new one." />
-      <DataTable columns={cols} data={q.data} loading={q.isLoading} pageSize={15} searchPlaceholder="Find by name or enrollment no…" onRowClick={(x) => setOpen(x.id)}
+      <DataTable columns={cols} data={orderedStudents} loading={q.isLoading} pageSize={15} searchPlaceholder="Find by name or enrollment no…" onRowClick={(x) => setOpen(x.id)}
         toolbar={<div className="flex flex-wrap gap-2">
           <Select className="w-44" value={dept} onChange={(e) => { setDept(e.target.value); setSem(''); }} aria-label="Department"><option value="">All departments</option>{depts.data?.map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}</Select>
-          <Select className="w-40" value={sem} onChange={(e) => setSem(e.target.value)} aria-label="Semester" disabled={classOptions.isLoading}><option value="">All semesters</option>{semesters.map((n) => <option key={n} value={n}>Semester {n}</option>)}</Select></div>} />
+          <Select className="w-40" value={sem} onChange={(e) => setSem(e.target.value)} aria-label="Semester" disabled={classOptions.isLoading}><option value="">All semesters</option>{semesters.map((n) => <option key={n} value={n}>Semester {n}</option>)}</Select>
+          <Select className="w-48" value={order} onChange={(e) => setOrder(e.target.value)} aria-label="Order by"><option value="name-asc">Name · A–Z</option><option value="name-desc">Name · Z–A</option><option value="enrollment-asc">Enrollment no. · ascending</option><option value="enrollment-desc">Enrollment no. · descending</option></Select></div>} />
       {hold && <DetainDialog student={hold} onClose={() => setHold(null)} />}
       {open && <StudentRecord studentId={open} onClose={() => setOpen(null)} />}
     </>
