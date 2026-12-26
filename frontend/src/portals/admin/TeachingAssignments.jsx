@@ -15,8 +15,9 @@ import { EmptyState, Skeleton } from '@/components/ui/misc';
  */
 export function TeachingAssignments({ cls }) {
   const toast = useToast(); const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['tt', 'assignments', cls.deptId, cls.semester], queryFn: () => api.get('/timetable/assignments', { deptId: cls.deptId, semester: cls.semester }) });
+  const q = useQuery({ queryKey: ['tt', 'assignments', cls.deptId, cls.semester], queryFn: () => api.get('/timetable/assignments', { deptId: cls.deptId, semester: cls.semester }), retry: false });
   const [pick, setPick] = useState({}); // `${subjectId}|${divisionId}` -> professorId | ''
+  const [hours, setHours] = useState({});
   useEffect(() => setPick({}), [cls.deptId, cls.semester]);
   const cur = (s, t) => (`${s.id}|${t.divisionId}` in pick ? pick[`${s.id}|${t.divisionId}`] : t.professorId || '');
   const changed = useMemo(() => (q.data?.subjects || []).flatMap((s) => s.teachers
@@ -32,18 +33,18 @@ export function TeachingAssignments({ cls }) {
     onSuccess: (r) => { toast.success('Teaching assignments saved', r.changed ? `${r.changed} cell(s) changed — their lectures were removed from the timetable. Generate the timetable again.` : undefined); setPick({}); qc.invalidateQueries({ queryKey: ['tt'] }); },
     onError: (e) => toast.error(e.message, e.details?.map((d) => d.message).join(' · ')),
   });
-  if (q.isLoading) return <Skeleton className="h-72" />;
-  const { divisions, subjects, professors } = q.data;
-  if (!divisions.length) return <EmptyState title="No divisions in this class yet" hint="Create divisions (A, B, C…) in Timetable Setup first." />;
-  const unassigned = subjects.filter((s) => s.weekly > 0).reduce((n, s) => n + s.teachers.filter((t) => !cur(s, t)).length, 0);
-  const setRow = (s, v) => setPick((p) => ({ ...p, ...Object.fromEntries(s.teachers.map((t) => [`${s.id}|${t.divisionId}`, v])) }));
-  const taughtIds = new Set(subjects.flatMap(s=>s.teachers.map(t=>t.professorId).filter(Boolean)));
-  const [hours,setHours] = useState({});
   const workloadSave = useMutation({
     mutationFn: ({professorId,value}) => api.put('/timetable/professors/'+professorId+'/workload',{deptId:cls.deptId,hours:Number(value)}),
     onSuccess: () => {toast.success('Weekly workload limit saved');qc.invalidateQueries({queryKey:['tt']});qc.invalidateQueries({queryKey:['admin','teachers']});},
     onError: e=>toast.error(e.message)
   });
+  if (q.isLoading) return <Skeleton className="h-72" />;
+  if (q.error) return <EmptyState title="Could not load teaching assignments" hint={q.error.message || 'Reload the page or sign in again, then retry.'} />;
+  const { divisions = [], subjects = [], professors = [] } = q.data || {};
+  if (!divisions.length) return <EmptyState title="No divisions in this class yet" hint="Create divisions (A, B, C…) in Timetable Setup first." />;
+  const unassigned = subjects.filter((s) => s.weekly > 0).reduce((n, s) => n + s.teachers.filter((t) => !cur(s, t)).length, 0);
+  const setRow = (s, v) => setPick((p) => ({ ...p, ...Object.fromEntries(s.teachers.map((t) => [`${s.id}|${t.divisionId}`, v])) }));
+  const taughtIds = new Set(subjects.flatMap(s=>s.teachers.map(t=>t.professorId).filter(Boolean)));
 
   return (
     <Card>
