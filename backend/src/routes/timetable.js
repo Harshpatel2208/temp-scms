@@ -207,6 +207,37 @@ r.delete('/rooms/:id', adminOnly, validate({ params: idParam }), asyncHandler(as
 }));
 
 /* ---------------------------------- divisions ---------------------------------- */
+r.put('/division-classrooms', staff, validate({ body: strictObj({
+  deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
+  assignments:z.array(z.object({divisionId:z.number().int().positive(),roomId:z.number().int().positive().nullable()}).strict()).min(1).max(100)
+}) }), manage(deptFromQueryOrBody), asyncHandler(async(req,res)=>{
+  const {deptId,semester,assignments}=req.body;
+  if(new Set(assignments.map(a=>a.divisionId)).size!==assignments.length) throw badRequest('Duplicate division');
+  await withTransaction(async c=>{
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+    const ids=assignments.map(a=>a.divisionId), rooms=assignments.map(a=>a.roomId);
+    const valid=await c.query('SELECT id FROM divisions WHERE id=ANY($1::int[]) AND dept_id=$2 AND semester=$3',[ids,deptId,semester]);
+    if(valid.rowCount!==ids.length) throw badRequest('Every division must belong to this class');
+    const roomIds=[...new Set(rooms.filter(x=>x!=null))];
+    const available=await c.query("SELECT id FROM rooms WHERE id=ANY($1::int[]) AND room_type='CLASSROOM' AND is_available",[roomIds]);
+    if(available.rowCount!==roomIds.length) throw badRequest('Choose available classrooms');
+    const clashes=await c.query(`WITH choices AS (SELECT * FROM unnest($1::int[],$2::int[]) AS x(division_id,room_id)),
+      planned AS (SELECT t.id,t.weekday,t.period,c.room_id FROM timetable_slots t JOIN choices c ON c.division_id=t.division_id
+        WHERE t.session_type='theory' AND NOT EXISTS (SELECT 1 FROM subjects s JOIN elective_groups g ON g.id=s.group_id
+          WHERE s.id=t.subject_id AND s.kind='elective' AND g.pick_count=1)),
+      bookings AS (SELECT id,weekday,period,room_id FROM planned UNION ALL
+        SELECT t.id,t.weekday,t.period,t.room_id FROM timetable_slots t WHERE NOT EXISTS (SELECT 1 FROM planned p WHERE p.id=t.id))
+      SELECT 1 FROM planned p JOIN bookings b ON p.id<>b.id AND p.room_id=b.room_id AND p.weekday=b.weekday AND p.period=b.period
+      WHERE p.room_id IS NOT NULL LIMIT 1`,[ids,rooms]);
+    if(clashes.rowCount) throw conflict('A classroom is already booked during a regular lecture. Choose another room.','ROOM_BUSY');
+    await c.query('UPDATE divisions d SET fixed_classroom_id=x.room_id FROM unnest($1::int[],$2::int[]) AS x(id,room_id) WHERE d.id=x.id',[ids,rooms]);
+    await c.query(`UPDATE timetable_slots t SET room_id=x.room_id,updated_at=now() FROM unnest($1::int[],$2::int[]) AS x(id,room_id)
+      WHERE t.division_id=x.id AND t.session_type='theory' AND NOT EXISTS (SELECT 1 FROM subjects s JOIN elective_groups g ON g.id=s.group_id
+        WHERE s.id=t.subject_id AND s.kind='elective' AND g.pick_count=1)`,[ids,rooms]);
+  });
+  await audit(req.user.id,'division.classrooms','class',deptId+'/'+semester,{divisions:assignments.length});
+  res.json({ok:true});
+}));
 r.put('/divisions/:id/classroom', staff, validate({ params: idParam, body: strictObj({ roomId: z.number().int().positive().nullable() }) }),
   manage(req => deptFromDivision(req.params.id)), asyncHandler(async (req,res) => {
     const { roomId } = req.body;

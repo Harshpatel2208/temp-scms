@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
+import { DivisionClassrooms } from '@/components/DivisionClassrooms';
 import { ScheduleDetail } from '@/components/ScheduleDetail';
 import { PreviewAssistant } from '@/components/PreviewAssistant';
 import { TeachingAssignments } from './TeachingAssignments';
@@ -117,7 +118,7 @@ export default function TimetableManager() {
 
   return (
     <>
-      <PageHeader title="Timetable manager" description="Schedule subjects and faculty per division. Room assignments are skipped."
+      <PageHeader title="Timetable manager" description="Schedule subjects and faculty and set classrooms per division."
         actions={<>
           <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
           <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>
@@ -128,6 +129,7 @@ export default function TimetableManager() {
         <Button variant="outline" onClick={() => setAssignmentView(v => !v)}>{assignmentView ? 'Show faculty directory' : 'Edit division assignments'}</Button>
         {assignmentView ? <TeachingAssignments cls={cls} /> : <FacultyDirectory />}
       </div> : <TeachingAssignments cls={cls} />) : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
+        <DivisionClassrooms key={clsKey} cls={cls} onSaved={()=>{setPreview(null);setDraftMoves([]);setDraftRooms([]);setSel(null);}} />
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
