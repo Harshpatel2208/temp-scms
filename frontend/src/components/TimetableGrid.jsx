@@ -13,7 +13,7 @@ export const subjectStyle = (id, dashed) => ({
  * Weekly grid. `slots` need { weekday, period }. `cell(slot, weekday, period)` renders a filled cell;
  * `empty(weekday, period)` renders an empty one (return null for a plain blank).
  */
-export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, today = new Date().getDay(), className }) {
+export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, groupElectives = false, today = new Date().getDay(), className }) {
   const days = [...config.workingDays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first
   const at = new Map();
   for (const s of slots) {
@@ -50,14 +50,29 @@ export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick
                     return (
                       <td key={d} className={cn('h-[68px] p-1 align-top', d === today && 'bg-primary/[0.03]')}>
                         <div className={cn('flex h-full flex-col gap-1', isSel && 'ring-2 ring-accent ring-offset-1 ring-offset-card')}>
-                          {entries.length ? entries.map((s, index) => (
-                            <div key={s.id ?? s.draftIndex ?? `${s.subjectId}-${s.sessionId || ''}-${index}`}
-                              onClick={onCellClick ? () => onCellClick(d, p.period, s) : undefined} role={onCellClick ? 'button' : undefined}
-                              className={cn('w-full overflow-hidden rounded-md border p-1.5 text-xs', onCellClick && 'cursor-pointer')}
-                              style={subjectStyle(s.subjectId, s.preview)}>
-                              {cell(s, d, p.period)}
-                            </div>
-                          )) : <div onClick={onCellClick ? () => onCellClick(d, p.period, undefined) : undefined}
+                          {entries.length ? (()=>{
+                            const groups = [];
+                            for (const entry of entries) {
+                              const group = groupElectives && entry.subjectKind === 'elective' && entry.pickCount === 1 &&
+                                entry.groupId != null && entry.sessionType !== 'lab' ? entry.groupId : null;
+                              const existing = group == null ? null : groups.find(g=>g.group===group);
+                              if (existing) existing.items.push(entry);
+                              else groups.push({group,items:[entry]});
+                            }
+                            return groups.map(({group,items},index)=>group==null ? (
+                              <div key={items[0].id ?? items[0].draftIndex ?? index}
+                                onClick={onCellClick ? ()=>onCellClick(d,p.period,items[0]) : undefined} role={onCellClick ? 'button' : undefined}
+                                className={cn('w-full overflow-hidden rounded-md border p-1.5 text-xs',onCellClick && 'cursor-pointer')}
+                                style={subjectStyle(items[0].subjectId,items[0].preview)}>{cell(items[0],d,p.period)}</div>
+                            ) : <div key={'group-'+group} className="rounded-md border border-primary/40 bg-primary/5 p-1.5 text-xs">
+                              <p className="mb-1 text-[10px] font-semibold text-primary">{items[0].groupName || 'Elective'} · Choose 1</p>
+                              {items.map((entry,i)=><div key={entry.subjectId+'|'+i}>
+                                {i>0 && <p className="my-0.5 text-[10px] font-medium text-muted-foreground">OR</p>}
+                                <div role={onCellClick ? 'button' : undefined} onClick={onCellClick ? ()=>onCellClick(d,p.period,entry) : undefined}
+                                  className={cn('rounded px-1 py-0.5',onCellClick && 'cursor-pointer hover:bg-primary/10')}>{cell(entry,d,p.period)}</div>
+                              </div>)}
+                            </div>);
+                          })() : <div onClick={onCellClick ? () => onCellClick(d, p.period, undefined) : undefined}
                             role={onCellClick ? 'button' : undefined}
                             className={cn('h-full w-full rounded-md', onCellClick && 'cursor-pointer border border-dashed border-transparent hover:border-border hover:bg-muted/40')}>
                             {empty?.(d, p.period)}

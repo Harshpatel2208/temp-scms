@@ -35,11 +35,14 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
             weekday:day, period:p.period, roomId, sessionType:'theory'});
           usedProf.add(l.professorId); usedRoom.add(roomId);
         }
-        if (!chosen.length) continue;
+        // A single-choice elective block must keep all remaining options together.
+        if (chosen.length !== pending.length) continue;
         const sameDay = occupied.filter(s => s.divisionId === pending[0].divisionId && s.weekday === day).length;
         const repeated = occupied.filter(s => s.divisionId === pending[0].divisionId && s.weekday === day &&
           pending.some(l => l.subjectId === s.subjectId)).length;
-        const score = -chosen.length * 10000 + repeated * 100 + sameDay * 2 + p.period * 0.01;
+        const existingOptions = new Set(busy.filter(s=>s.divisionId===pending[0].divisionId &&
+          lookup(s.divisionId,s.subjectId)?.groupId===pending[0].groupId).map(s=>s.subjectId)).size;
+        const score = -existingOptions * 100000 - chosen.length * 10000 + repeated * 100 + sameDay * 2 + p.period * 0.01;
         if (!best || score < best.score) best = { chosen, score };
       }
       if (!best) break;
@@ -56,7 +59,7 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
         remaining.get(key).missing++;
       }
       for (const l of remaining.values()) unplaced.push({divisionId:l.divisionId, subjectId:l.subjectId,
-        professorId:l.professorId, missing:l.missing, reason:facultyOnly ? 'No free faculty or division slot for this elective option' : 'No free faculty and suitable classroom for this elective option'});
+        professorId:l.professorId, missing:l.missing, reason:'Elective options need a shared free slot with a different available faculty member for each option'});
     }
   }
   return {slots, unplaced};

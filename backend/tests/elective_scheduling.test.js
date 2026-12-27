@@ -29,8 +29,9 @@ test('one-choice alternatives run together in separate rooms; groups never overl
 test('same professor cannot teach two options simultaneously',()=>{
   const same=lessons.slice(0,2).map(l=>({...l,professorId:'a'}));
   const r=generatePracticalTimetable({lessons:same,divisions,rooms});
-  assert.equal(r.unplaced.length,0);
-  assert.equal(new Set(r.slots.map(s=>s.weekday+'|'+s.period)).size,6);
+  assert.equal(r.slots.length,0);
+  assert.equal(r.unplaced.reduce((n,x)=>n+x.missing,0),6);
+  assert.ok(r.unplaced.every(x=>x.reason.includes('shared free slot')));
 });
 test('multiple-choice groups are not treated as mutually exclusive',()=>{
   const multiple=lessons.slice(0,2).map(l=>({...l,pickCount:2}));

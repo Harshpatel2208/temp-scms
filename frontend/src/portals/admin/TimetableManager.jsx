@@ -91,7 +91,7 @@ export default function TimetableManager() {
         const cell = candidates.find(c => !subjectDays.has(`${subject.id}|${c.weekday}`)) || candidates[0];
         if (!cell) break;
         busy.add(`${cell.weekday}|${cell.period}`); subjectDays.set(`${subject.id}|${cell.weekday}`, true);
-        result.push({ ...cell, divisionId: divId, subjectId: subject.id, subjectName: subject.name, preview: true, tentative: true,
+        result.push({ ...cell, divisionId: divId, subjectId: subject.id, subjectName: subject.name, subjectKind:subject.kind, groupId:subject.groupId, groupName:subject.groupName, pickCount:subject.pickCount, preview: true, tentative: true,
           sessionType: missing.type, batchKey: missing.batchKey, professorName: 'Draft · faculty or room pending' });
       }
     }
@@ -153,7 +153,7 @@ export default function TimetableManager() {
         <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
           <div className="space-y-2">
             {!grid ? <Skeleton className="h-96" /> : (
-              <TimetableGrid periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
+              <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
                 empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}

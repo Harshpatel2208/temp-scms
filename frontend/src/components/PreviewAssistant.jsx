@@ -3,6 +3,7 @@ import { Check, AlertTriangle } from 'lucide-react';
 
 function issueType(item) {
   const reason = (item.reason || '').toLowerCase();
+  if (reason.includes('elective options need a shared free slot')) return 'Elective group needs a shared slot';
   if (reason.includes('no assigned professor') || reason.includes('no assigned faculty')) return 'Faculty not assigned';
   if (reason.includes('no compatible lab') || reason.includes('no available lab')) return 'Lab unavailable';
   if (reason.includes('classroom')) return 'Classroom unavailable';
@@ -33,6 +34,8 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision, onS
       : <p className="flex items-center gap-1 font-medium text-destructive"><AlertTriangle className="h-4 w-4" /> Apply blocked</p>}
     {[...groups.values()].some(g => g.type === 'Lab unavailable') &&
       <p className="text-muted-foreground">Check available lab rooms in Timetable Setup → Rooms.</p>}
+    {[...groups.values()].some(g => g.type === 'Elective group needs a shared slot') &&
+      <p className="text-muted-foreground">Check that each option has a different faculty member available at the same time.</p>}
     {[...groups.values()].some(g => g.type === 'Faculty not assigned') &&
       <p className="text-muted-foreground">Assign faculty in Who teaches what.</p>}
     {[...groups.values()].map(g => <div key={g.type} className="rounded-md border p-2">

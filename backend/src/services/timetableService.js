@@ -71,12 +71,12 @@ export async function managedDepts(c, user) {
 /* ------------------------------- loaders ---------------------------------- */
 const SLOT_SELECT = `
   SELECT t.id, t.division_id AS "divisionId", t.weekday, t.period, t.subject_id AS "subjectId", t.professor_id AS "professorId",
-         t.room_id AS "roomId", t.session_type AS "sessionType", t.batch_key AS "batchKey", t.batch_id AS "batchId", t.session_id AS "sessionId", t.locked, s.kind AS "subjectKind", s.code AS "subjectCode", s.name AS "subjectName", s.credits,
+         t.room_id AS "roomId", t.session_type AS "sessionType", t.batch_key AS "batchKey", t.batch_id AS "batchId", t.session_id AS "sessionId", t.locked, s.kind AS "subjectKind", s.group_id AS "groupId", eg.pick_count AS "pickCount", eg.name AS "groupName", s.code AS "subjectCode", s.name AS "subjectName", s.credits,
          u.full_name AS "professorName", r.name AS "roomName", fr.name AS "fixedClassroomName", dv.name AS "divisionName", dv.semester, dp.code AS "deptCode", dv.dept_id AS "deptId"
     FROM timetable_slots t
     JOIN subjects s ON s.id=t.subject_id JOIN users u ON u.id=t.professor_id
     JOIN divisions dv ON dv.id=t.division_id JOIN departments dp ON dp.id=dv.dept_id
-    LEFT JOIN rooms r ON r.id=t.room_id LEFT JOIN rooms fr ON fr.id=dv.fixed_classroom_id`;
+    LEFT JOIN elective_groups eg ON eg.id=s.group_id LEFT JOIN rooms r ON r.id=t.room_id LEFT JOIN rooms fr ON fr.id=dv.fixed_classroom_id`;
 
 export async function listSlots(c, where = 'TRUE', params = []) {
   const { rows } = await c.query(`${SLOT_SELECT} WHERE ${where} ORDER BY t.weekday, t.period`, params);
@@ -101,7 +101,7 @@ async function loadClass(c, deptId, semester) {
                     (SELECT count(*) FROM student_profiles sp JOIN users u ON u.id=sp.user_id WHERE sp.division_id=dv.id AND u.status='active')::int AS size
                FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id WHERE dv.dept_id=$1 AND dv.semester=$2 ORDER BY dv.name`, [deptId, semester]);
   const subs = await
-    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", g.pick_count AS "pickCount", s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
+    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", g.pick_count AS "pickCount", g.name AS "groupName", s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
                FROM subjects s LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.archived_at IS NULL AND NOT s.timetable_exempt AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
   const asg = await c.query('SELECT a.subject_id, a.division_id, a.professor_id, u.full_name FROM subject_division_professors a JOIN users u ON u.id=a.professor_id JOIN subjects s ON s.id=a.subject_id WHERE s.dept_id=$1 AND s.semester=$2', [deptId, semester]);
   const over = new Map(asg.rows.map((x) => [`${x.subject_id}|${x.division_id}`, { professorId: x.professor_id, professorName: x.full_name }]));
@@ -280,7 +280,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const teacherName = new Map([...divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]), ...allocations.map(a => [a.professor_id, a.full_name])]);
   const preview = [...lockedHere, ...result.slots].map((x, i) => ({
     draftIndex: i < lockedHere.length ? null : i - lockedHere.length,
-    ...x, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
+    ...x, subjectKind:maps.subjects.get(x.subjectId).kind, groupId:maps.subjects.get(x.subjectId).groupId, pickCount:maps.subjects.get(x.subjectId).pickCount, groupName:maps.subjects.get(x.subjectId).groupName, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
     professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
   }));
   return { quotas, report, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
