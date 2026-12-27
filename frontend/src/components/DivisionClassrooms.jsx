@@ -12,6 +12,11 @@ export function DivisionClassrooms({ cls, onSaved }) {
   const rooms=useQuery({queryKey:['tt','rooms'],queryFn:()=>api.get('/timetable/rooms'),enabled:open});
   const changes=cls.divisions.filter(d=>Object.hasOwn(choices,d.id) && (choices[d.id]||null)!==(d.fixedRoomId ? String(d.fixedRoomId) : null))
     .map(d=>({divisionId:d.id,roomId:choices[d.id] ? Number(choices[d.id]) : null}));
+  const owners=(room)=>[
+    ...(room.fixedDivisions||[]).filter(o=>!Object.hasOwn(choices,o.divisionId)),
+    ...cls.divisions.filter(d=>Object.hasOwn(choices,d.id) && choices[d.id]===String(room.id))
+      .map(d=>({divisionId:d.id,label:cls.deptCode+' S'+cls.semester+'-'+d.name}))
+  ];
   const save=useMutation({
     mutationFn:()=>api.put('/timetable/division-classrooms',{deptId:cls.deptId,semester:cls.semester,assignments:changes}),
     onSuccess:()=>{setChoices({});qc.invalidateQueries({queryKey:['tt']});onSaved?.();toast.success('Division classrooms saved');},
@@ -32,11 +37,11 @@ export function DivisionClassrooms({ cls, onSaved }) {
             onChange={e=>setChoices(v=>({...v,[d.id]:e.target.value}))}>
             <option value="">No fixed classroom</option>
             {(rooms.data||[]).filter(r=>r.is_available && r.room_type==='CLASSROOM').map(r=>
-              <option key={r.id} value={r.id}>{r.name} · {r.capacity} seats</option>)}
+              <option key={r.id} value={r.id} disabled={owners(r).some(o=>o.divisionId!==d.id)}>{r.name} · {r.capacity} seats{owners(r).some(o=>o.divisionId!==d.id) ? " · Occupied: "+owners(r).filter(o=>o.divisionId!==d.id).map(o=>o.label).join(", ") : ""}</option>)}
           </Select>
         </label>)}
       </div>
-      <p className="text-xs text-muted-foreground">Saving updates regular lectures in the saved timetable. Practicals and parallel electives keep their own room settings. Room clashes are checked before saving.</p>
+      <p className="text-xs text-muted-foreground">Saving updates regular lectures in the saved timetable. Practicals and parallel electives keep their own room settings. Classrooms assigned to another division are disabled. Time clashes are checked before saving.</p>
       <div className="flex gap-2"><Button disabled={!changes.length} loading={save.isPending} onClick={()=>save.mutate()}>Save classrooms</Button>
         <Button variant="outline" disabled={!changes.length} onClick={()=>setChoices({})}>Reset</Button></div>
     </CardContent>}

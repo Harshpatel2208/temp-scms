@@ -179,7 +179,10 @@ r.get('/subjects', staff, validate({ query: z.object({ deptId: dept, semester: s
   res.json(rows);
 }));
 r.get('/rooms', staff, asyncHandler(async (_req, res) => res.json((await query(
-  'SELECT r.*, ARRAY(SELECT subject_id FROM lab_subjects WHERE room_id=r.id) AS "subjectIds" FROM rooms r ORDER BY name')).rows)));
+  `SELECT r.*, ARRAY(SELECT subject_id FROM lab_subjects WHERE room_id=r.id) AS "subjectIds",
+    COALESCE((SELECT json_agg(json_build_object('divisionId',d.id,'label',dp.code || ' S' || d.semester || '-' || d.name) ORDER BY dp.code,d.semester,d.name)
+      FROM divisions d JOIN departments dp ON dp.id=d.dept_id WHERE d.fixed_classroom_id=r.id),'[]'::json) AS "fixedDivisions"
+    FROM rooms r ORDER BY r.name`)).rows)));
 const roomBody = strictObj({ name: z.string().trim().min(1).max(40), code: z.string().trim().min(1).max(40).optional(),
   capacity: z.number().int().min(1).max(2000).default(35),
   roomType: z.enum(['CLASSROOM','COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB']).default('CLASSROOM'),
@@ -207,6 +210,18 @@ r.delete('/rooms/:id', adminOnly, validate({ params: idParam }), asyncHandler(as
 }));
 
 /* ---------------------------------- divisions ---------------------------------- */
+async function checkFixedClassrooms(c, divisionIds, roomIds) {
+  const selected=roomIds.filter(id=>id!=null);
+  if(new Set(selected).size!==selected.length) throw conflict('Choose a different classroom for each division.', 'ROOM_BUSY');
+  if(!selected.length) return;
+  const occupied=await c.query(`SELECT r.name,dp.code,d.semester,d.name AS division FROM divisions d
+    JOIN rooms r ON r.id=d.fixed_classroom_id JOIN departments dp ON dp.id=d.dept_id
+    WHERE d.fixed_classroom_id=ANY($1::int[]) AND d.id<>ALL($2::int[]) LIMIT 1`,[selected,divisionIds]);
+  if(occupied.rowCount) {
+    const x=occupied.rows[0];
+    throw conflict(`${x.name} is assigned to ${x.code} S${x.semester}-${x.division}. Choose another classroom.`, 'ROOM_BUSY');
+  }
+}
 r.put('/division-classrooms', staff, validate({ body: strictObj({
   deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
   assignments:z.array(z.object({divisionId:z.number().int().positive(),roomId:z.number().int().positive().nullable()}).strict()).min(1).max(100)
@@ -221,6 +236,7 @@ r.put('/division-classrooms', staff, validate({ body: strictObj({
     const roomIds=[...new Set(rooms.filter(x=>x!=null))];
     const available=await c.query("SELECT id FROM rooms WHERE id=ANY($1::int[]) AND room_type='CLASSROOM' AND is_available",[roomIds]);
     if(available.rowCount!==roomIds.length) throw badRequest('Choose available classrooms');
+    await checkFixedClassrooms(c,ids,rooms);
     const clashes=await c.query(`WITH choices AS (SELECT * FROM unnest($1::int[],$2::int[]) AS x(division_id,room_id)),
       planned AS (SELECT t.id,t.weekday,t.period,c.room_id FROM timetable_slots t JOIN choices c ON c.division_id=t.division_id
         WHERE t.session_type='theory' AND NOT EXISTS (SELECT 1 FROM subjects s JOIN elective_groups g ON g.id=s.group_id
@@ -245,6 +261,7 @@ r.put('/divisions/:id/classroom', staff, validate({ params: idParam, body: stric
       throw badRequest('Choose a classroom');
     await withTransaction(async (c) => {
       await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+      await checkFixedClassrooms(c,[req.params.id],[roomId]);
       if (roomId) {
         const clash = await c.query(`SELECT 1 FROM timetable_slots current
           JOIN timetable_slots other ON other.room_id=$2 AND other.weekday=current.weekday AND other.period=current.period AND other.id<>current.id

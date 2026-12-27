@@ -49,7 +49,10 @@ export function ScheduleDetail({ cls, division, subjectId, slot, preview, onClos
       </Select></Field>
       <Field label="Division classroom"><Select value={home ?? (division.fixedRoomId ? String(division.fixedRoomId) : '')} onChange={e=>setHome(e.target.value)}>
         <option value="">No fixed classroom</option>
-        {available.filter(r=>r.room_type==='CLASSROOM').map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+        {available.filter(r=>r.room_type==='CLASSROOM').map(r=>{
+          const others=(r.fixedDivisions||[]).filter(o=>o.divisionId!==division.id);
+          return <option key={r.id} value={r.id} disabled={!!others.length}>{r.name}{others.length ? ' · Occupied: '+others.map(o=>o.label).join(', ') : ''}</option>;
+        })}
       </Select></Field>
       {slot?.sessionType==='lab' && !slot.locked && <Field label="Lab for this practical"><Select value={room ?? (slot.roomId ? String(slot.roomId) : '')} onChange={e=>setRoom(e.target.value)}>
         <option value="">No lab selected</option>{labs.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
