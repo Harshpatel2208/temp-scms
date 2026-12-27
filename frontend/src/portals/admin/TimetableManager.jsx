@@ -197,7 +197,7 @@ export default function TimetableManager() {
         {tab === 'schedule' && <div className={cn('grid gap-4', sel && !preview && 'xl:grid-cols-[1fr_340px]')}>
           <div className="space-y-2">
             {!grid ? <Skeleton className="h-96" /> : (
-              <TimetableGrid periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
+              <TimetableGrid compact periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
                 empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
             )}

@@ -14,7 +14,7 @@ export const subjectStyle = (id, dashed) => ({
  * Weekly grid. `slots` need { weekday, period }. `cell(slot, weekday, period)` renders a filled cell;
  * `empty(weekday, period)` renders an empty one (return null for a plain blank).
  */
-export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, fixedClassroom, today = new Date().getDay(), className }) {
+export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, fixedClassroom, compact = false, today = new Date().getDay(), className }) {
   const days = [...config.workingDays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first
   const at = new Map();
   const classrooms = [...new Set([...(Array.isArray(fixedClassroom) ? fixedClassroom : [fixedClassroom]), ...slots.map(s=>s.fixedClassroomName)].filter(Boolean))];
@@ -52,9 +52,9 @@ export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick
                           className={cn('h-full w-full overflow-hidden rounded-md', s && 'border p-1.5 text-xs', onCellClick && 'cursor-pointer', !s && onCellClick && 'border border-dashed border-transparent hover:border-border hover:bg-muted/40', isSel && 'ring-2 ring-accent ring-offset-1 ring-offset-card')}
                           style={s ? subjectStyle(s.subjectId, s.preview) : undefined}>
                           {s ? entries.map((entry, i) => <div key={entry.id ?? i} onClick={onCellClick ? e => { e.stopPropagation(); onCellClick(d, p.period, entry); } : undefined} className={cn(i && "mt-1 border-t pt-1", entry.isMyBatch && "rounded bg-primary/10 p-1")}>
-                            <Badge tone={entry.sessionType === 'lab' ? 'accent' : 'primary'} className="mb-0.5 px-1.5 py-0 text-[9px]">
+                            {(!compact || entries.length > 1 || entry.sessionType === 'lab') && <Badge tone={entry.sessionType === 'lab' ? 'accent' : 'primary'} className="mb-0.5 px-1.5 py-0 text-[9px]">
                               {entry.sessionType === 'lab' ? `Practical · ${entry.batchKey || 'Batch'}` : 'Theory'}{entry.isMyBatch ? ' · Your batch' : ''}
-                            </Badge>
+                            </Badge>}
                             {cell(entry, d, p.period)}
                           </div>) : empty?.(d, p.period)}
                         </div>
