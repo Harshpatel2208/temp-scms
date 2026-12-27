@@ -232,14 +232,39 @@ r.get('/students', validate({ query: z.object({ deptId: z.coerce.number().int().
 
 /* ================================= Teachers ================================== */
  r.get('/teachers/:id/expertise', validate({ params: uuidParam }), asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT subject_id FROM professor_subject_expertise WHERE professor_id=$1', [req.params.id]);
-  res.json(rows.map(r => r.subject_id));
+  const [expertise, assigned] = await Promise.all([
+    query('SELECT subject_id FROM professor_subject_expertise WHERE professor_id=$1', [req.params.id]),
+    query(`SELECT subject_id FROM subject_teachers WHERE professor_id=$1
+           UNION SELECT subject_id FROM subject_theory_allocations WHERE professor_id=$1`, [req.params.id]),
+  ]);
+  res.json({ expertiseIds: expertise.rows.map(r => r.subject_id), assignedIds: assigned.rows.map(r => r.subject_id) });
 }));
-r.put('/teachers/:id/expertise', validate({ params: uuidParam, body: strictObj({ subjectIds: z.array(z.number().int().positive()).max(500) }) }), asyncHandler(async (req, res) => {
+r.put('/teachers/:id/expertise', validate({ params: uuidParam, body: strictObj({
+  subjectIds: z.array(z.number().int().positive()).max(500),
+  removeAssignedIds: z.array(z.number().int().positive()).max(500).default([]),
+}) }), asyncHandler(async (req, res) => {
   const ids = [...new Set(req.body.subjectIds)];
   await withTransaction(async c => {
     if (!(await c.query('SELECT 1 FROM professor_profiles WHERE user_id=$1 FOR UPDATE', [req.params.id])).rowCount) throw notFound('Professor not found');
     if (ids.length && (await c.query('SELECT 1 FROM subjects WHERE id=ANY($1::int[])', [ids])).rowCount !== ids.length) throw badRequest('Unknown subject');
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+    for (const subjectId of new Set(req.body.removeAssignedIds)) {
+      if (ids.includes(subjectId)) throw badRequest('A selected subject cannot also be removed');
+      const subject = (await c.query('SELECT id,dept_id,semester,professor_id FROM subjects WHERE id=$1 FOR UPDATE', [subjectId])).rows[0];
+      if (!subject) throw notFound('Subject not found');
+      if ((await c.query('SELECT 1 FROM subject_theory_allocations WHERE subject_id=$1 AND professor_id=$2 LIMIT 1', [subjectId, req.params.id])).rowCount)
+        throw conflict('This subject has a theory split. Edit its faculty allocation in Who teaches what first.');
+      const teachers = (await c.query(`SELECT dv.id,COALESCE(a.professor_id,$2::uuid) AS professor_id,a.assigned_by
+        FROM divisions dv LEFT JOIN subject_division_professors a ON a.division_id=dv.id AND a.subject_id=$1
+        WHERE dv.dept_id=$3 AND dv.semester=$4`, [subjectId, subject.professor_id, subject.dept_id, subject.semester])).rows;
+      if (!teachers.some(t => t.professor_id === req.params.id)) continue;
+      // Preserve other divisions' effective teachers when clearing the subject default.
+      await c.query('UPDATE subjects SET professor_id=NULL WHERE id=$1', [subjectId]);
+      await c.query('DELETE FROM subject_division_professors WHERE subject_id=$1', [subjectId]);
+      for (const t of teachers.filter(t => t.professor_id && t.professor_id !== req.params.id))
+        await c.query('INSERT INTO subject_division_professors(subject_id,division_id,professor_id,assigned_by) VALUES($1,$2,$3,$4)', [subjectId,t.id,t.professor_id,t.assigned_by]);
+      await c.query('DELETE FROM timetable_slots WHERE subject_id=$1 AND professor_id=$2', [subjectId, req.params.id]);
+    }
     await c.query('DELETE FROM professor_subject_expertise WHERE professor_id=$1', [req.params.id]);
     await c.query('INSERT INTO professor_subject_expertise (professor_id,subject_id) SELECT $1, unnest($2::int[])', [req.params.id, ids]);
   });
