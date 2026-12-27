@@ -24,6 +24,10 @@ if (workers > 1 && cluster.isPrimary) {
 
   // Idempotent schema upgrade for deployments without an interactive SQL shell.
   await pool.query('ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS designation_before_hod varchar(60)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS professor_subject_expertise (
+    professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
+    subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    PRIMARY KEY (professor_id, subject_id))`);
 
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy

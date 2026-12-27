@@ -398,6 +398,7 @@ export async function getAssignments(c, deptId, semester) {
 export async function listProfessors(c, deptId) {
   const { rows } = await c.query(
     `SELECT u.id, u.full_name AS name, d.code AS "deptCode", pp.weekly_workload_hours AS "weeklyWorkloadHours", (pp.dept_id = $1) AS "sameDept",
+       ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS "expertiseIds",
        ARRAY(SELECT DISTINCT lower(trim(s.name)) FROM subjects s WHERE s.professor_id=u.id OR EXISTS
          (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=s.id AND a.professor_id=u.id)) AS "subjectNames",
        COALESCE((SELECT sum(COALESCE(s.lecture_hours,s.weekly_periods) + COALESCE(s.lab_hours,0) * COALESCE(s.practical_batch_count,1))

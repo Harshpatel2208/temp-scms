@@ -231,6 +231,20 @@ r.get('/students', validate({ query: z.object({ deptId: z.coerce.number().int().
 }));
 
 /* ================================= Teachers ================================== */
+ r.get('/teachers/:id/expertise', validate({ params: uuidParam }), asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT subject_id FROM professor_subject_expertise WHERE professor_id=$1', [req.params.id]);
+  res.json(rows.map(r => r.subject_id));
+}));
+r.put('/teachers/:id/expertise', validate({ params: uuidParam, body: strictObj({ subjectIds: z.array(z.number().int().positive()).max(500) }) }), asyncHandler(async (req, res) => {
+  const ids = [...new Set(req.body.subjectIds)];
+  await withTransaction(async c => {
+    if (!(await c.query('SELECT 1 FROM professor_profiles WHERE user_id=$1 FOR UPDATE', [req.params.id])).rowCount) throw notFound('Professor not found');
+    if (ids.length && (await c.query('SELECT 1 FROM subjects WHERE id=ANY($1::int[])', [ids])).rowCount !== ids.length) throw badRequest('Unknown subject');
+    await c.query('DELETE FROM professor_subject_expertise WHERE professor_id=$1', [req.params.id]);
+    await c.query('INSERT INTO professor_subject_expertise (professor_id,subject_id) SELECT $1, unnest($2::int[])', [req.params.id, ids]);
+  });
+  res.json({ subjectIds: ids });
+}));
 // Everything about the teaching staff in one list: who they are, what they teach (per division), whose class teacher they are
 r.patch('/teachers/:id/workload', validate({ params: uuidParam, body: strictObj({ hours: z.number().int().min(0).max(168) }) }), asyncHandler(async (req, res) => {
   const { rows } = await query('UPDATE professor_profiles SET weekly_workload_hours=$2 WHERE user_id=$1 RETURNING weekly_workload_hours', [req.params.id, req.body.hours]);

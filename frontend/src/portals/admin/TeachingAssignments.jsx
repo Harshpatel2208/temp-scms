@@ -37,6 +37,12 @@ export function TeachingAssignments({ cls }) {
   if (!divisions.length) return <EmptyState title="No divisions in this class yet" hint="Create divisions (A, B, C…) in Timetable Setup first." />;
   const unassigned = subjects.filter((s) => s.weekly > 0).reduce((n, s) => n + s.teachers.filter((t) => !cur(s, t)).length, 0);
   const setRow = (s, v) => setPick((p) => ({ ...p, ...Object.fromEntries(s.teachers.map((t) => [`${s.id}|${t.divisionId}`, v])) }));
+  const facultyOptions = s => {
+    const expert = p => (p.expertiseIds || []).includes(s.id);
+    const option = p => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>;
+    return <><optgroup label="Can teach this subject">{professors.filter(expert).map(option)}</optgroup>
+      <optgroup label="Other faculty">{professors.filter(p => !expert(p)).map(option)}</optgroup></>;
+  };
 
   return (
     <Card>
@@ -68,12 +74,11 @@ export function TeachingAssignments({ cls }) {
                       <Select className={`h-8 min-w-[170px] text-xs ${`${s.id}|${t.divisionId}` in pick ? 'border-primary ring-1 ring-primary/40' : ''}`} value={cur(s, t)} aria-label={`${s.name}, division ${divisions.find((d) => d.id === t.divisionId).name}`}
                         onChange={(e) => setPick({ ...pick, [`${s.id}|${t.divisionId}`]: e.target.value })}>
                         <option value="">— not assigned —</option>
-                        <optgroup label={`${cls.deptCode} faculty`}>{professors.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-                        {professors.some((p) => !p.sameDept) && <optgroup label="Other departments">{professors.filter((p) => !p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.deptCode})</option>)}</optgroup>}
+                        {facultyOptions(s)}
                       </Select>
                     </td>
                   ))}
-                  <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{professors.filter((p) => p.sameDept).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></td>
+                  <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{facultyOptions(s)}</Select></td>
                 </tr>))}
             </tbody>
           </table>

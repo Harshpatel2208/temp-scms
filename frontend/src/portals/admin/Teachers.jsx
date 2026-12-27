@@ -11,6 +11,7 @@ import { Select, Input, Field, Switch } from '@/components/ui/form';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader } from '@/components/ui/misc';
 import { fmtDate } from '@/lib/utils';
+import { FacultyExpertise } from './FacultyExpertise';
 
 const Chip = ({ children, tone = 'neutral' }) => <Badge tone={tone}>{children}</Badge>;
 
@@ -90,6 +91,7 @@ export default function Teachers() {
               <Switch checked={!!t.is_hod} onChange={(value) => hod.mutate(value)} disabled={hod.isPending} label="HOD access" />
             </div>
             <WorkloadLimit key={t.id} teacher={t} />
+            <FacultyExpertise key={t.id} teacher={t} />
             <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-[11px] uppercase text-muted-foreground">Email</dt><dd className="font-medium">{t.email || '—'}</dd></div><div><dt className="text-[11px] uppercase text-muted-foreground">Phone</dt><dd className="font-medium">{t.phone || '—'}</dd></div>
               <div><dt className="text-[11px] uppercase text-muted-foreground">Cabin</dt><dd className="flex items-center gap-1.5 font-medium"><DoorOpen className="h-3.5 w-3.5" />{t.cabin || '—'}</dd></div><div><dt className="text-[11px] uppercase text-muted-foreground">Timetable workload</dt><dd className="font-medium">{t.assigned_workload_hours} / {t.weekly_workload_hours} hrs</dd></div></dl>
             <div><p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"><BookOpen className="h-3.5 w-3.5" />Teaches ({t.teaching.length})</p>
