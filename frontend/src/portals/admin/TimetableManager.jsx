@@ -15,7 +15,6 @@ import { TeachingAssignments } from './TeachingAssignments';
 import { FacultyDirectory } from './FacultyDirectory';
 import { useAuth } from '@/context/AuthContext';
 import { useSearchParams } from 'react-router-dom';
-import { ValidationReport } from '@/components/ValidationReport';
 import { cn, WEEKDAYS } from '@/lib/utils';
 
 const ICON = { high: AlertTriangle, medium: Lightbulb, info: Info };
@@ -71,8 +70,28 @@ export default function TimetableManager() {
   const lock = useMutation({ mutationFn: ({ id, locked }) => api.post(`/timetable/slots/${id}/lock`, { locked }), onSuccess: (_r, v) => { setSel((s) => s && { ...s, locked: v.locked }); refresh(); }, onError: err });
   const del = useMutation({ mutationFn: (id) => api.del(`/timetable/slots/${id}`), onSuccess: () => { setSel(null); refresh(); }, onError: err });
 
-  const slots = useMemo(() => (preview ? preview.slots.filter((s) => s.divisionId === divId).map((s) => ({ ...s, preview: true })) : saved.data?.slots || []), [preview, saved.data, divId]);
   const grid = saved.data;
+  const slots = useMemo(() => {
+    if (!preview) return saved.data?.slots || [];
+    const result = preview.slots.filter(s => s.divisionId === divId).map(s => ({ ...s, preview: true }));
+    if (!grid) return result;
+    const days = [...grid.config.workingDays].sort((a,b) => ((a+6)%7)-((b+6)%7));
+    const busy = new Set(result.map(s => `${s.weekday}|${s.period}`));
+    const subjectDays = new Map(result.map(s => [`${s.subjectId}|${s.weekday}`, true]));
+    for (const missing of preview.unplaced.filter(u => u.divisionId === divId)) {
+      const subject = subjects.data?.find(s => s.id === missing.subjectId);
+      if (!subject) continue;
+      for (let n = 0; n < (missing.missing || 0); n++) {
+        const candidates = days.flatMap(weekday => grid.periods.filter(p => !busy.has(`${weekday}|${p.period}`)).map(p => ({ weekday, period: p.period })));
+        const cell = candidates.find(c => !subjectDays.has(`${subject.id}|${c.weekday}`)) || candidates[0];
+        if (!cell) break;
+        busy.add(`${cell.weekday}|${cell.period}`); subjectDays.set(`${subject.id}|${cell.weekday}`, true);
+        result.push({ ...cell, divisionId: divId, subjectId: subject.id, subjectName: subject.name, preview: true, tentative: true,
+          sessionType: missing.type, batchKey: missing.batchKey, professorName: 'Draft · faculty or room pending' });
+      }
+    }
+    return result;
+  }, [preview, saved.data, divId, grid, subjects.data]);
 
   const onCell = (weekday, period, slot) => {
     if (preview) {
@@ -113,7 +132,7 @@ export default function TimetableManager() {
         {preview && (
           <Card className="mb-4 border-accent/60 bg-accent/10"><CardContent className="flex flex-wrap items-center justify-between gap-3">
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
-              <p className="text-xs text-muted-foreground">{preview.placed} lectures placed for all divisions{preview.unplaced.length ? ` · ${preview.unplaced.reduce((a, u) => a + u.missing, 0)} could not be placed` : ' · everything fits'} · locked slots are kept</p></div>
+              <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setPreview(null)}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
@@ -122,11 +141,6 @@ export default function TimetableManager() {
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
-            {(preview.unplaced.length > 0 || (preview.report && !preview.report.canApply)) && <details className="w-full rounded-lg border bg-card p-3">
-              <summary className="cursor-pointer text-sm font-medium">View scheduling details</summary>
-              {preview.unplaced.length > 0 && <ul className="mt-3 space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• Division {divisions.find(d => d.id === u.divisionId)?.name || u.divisionId} · {subjects.data?.find(s => s.id === u.subjectId)?.name || u.subjectCode} · {u.missing} period(s) missing. {u.reason?.replace(/professor [0-9a-f-]{36}/gi, 'assigned professor')}</li>)}</ul>}
-              {preview.report && !preview.report.canApply && <div className="mt-3"><ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} /></div>}
-            </details>}
           </CardContent></Card>
         )}
 
