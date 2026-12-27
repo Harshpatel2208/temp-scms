@@ -3,7 +3,7 @@ import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG } from './
 import { balancedBatches } from './timetableHours.js';
 
 /** Schedule practicals in consecutive period pairs, then fill remaining periods with theory. */
-export function generatePracticalTimetable({ divisions, lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1 }) {
+export function generatePracticalTimetable({ divisions, lessons, theoryLessons = lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1 }) {
   const periods = buildPeriods(config);
   const slots = [];
   const occupied = [...fixed];
@@ -73,8 +73,8 @@ export function generatePracticalTimetable({ divisions, lessons, config = DEFAUL
   }
   const classrooms = rooms.filter(r=>!r.room_type || r.room_type==='CLASSROOM');
   const theory = classrooms.length
-    ? generateTimetable({divisions,lessons:lessons.map(l=>({...l,count:l.count || 0})),config,availability,fixed:occupied,rooms:classrooms,seed})
-    : {slots:[],cost:0,unplaced:lessons.filter(l=>l.count>0).map(l=>({divisionId:l.divisionId,subjectId:l.subjectId,missing:l.count,reason:'No available classroom'}))};
+    ? generateTimetable({divisions,lessons:theoryLessons.map(l=>({...l,count:l.count || 0})),config,availability,fixed:occupied,rooms:classrooms,seed})
+    : {slots:[],cost:0,unplaced:theoryLessons.filter(l=>l.count>0).map(l=>({divisionId:l.divisionId,subjectId:l.subjectId,missing:l.count,reason:'No available classroom'}))};
   return {slots:[...slots,...theory.slots.map(s=>({...s,sessionType:'theory'}))],unplaced:[...missing,...theory.unplaced],cost:theory.cost};
 }
 

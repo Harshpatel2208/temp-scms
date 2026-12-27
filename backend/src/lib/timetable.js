@@ -90,8 +90,10 @@ function runWith(arr, p) {
 function placementCost(s, u, d, p, rand) {
   let c = 0;
   const same = s.subDay.get(k3(u.divisionId, u.subjectId, d)) || [];
-  if (same.length >= 2) c += 200;
-  else if (same.length === 1) c += Math.abs(same[0] - p) === 1 ? 8 : 40; // a double lecture is OK, a split repeat is not
+  // Prefer a different day for each weekly lecture, even when the same
+  // subject is taught by a different professor in another division.
+  if (same.length >= 2) c += 4000;
+  else if (same.length === 1) c += 1000 + Math.abs(same[0] - p);
   const dd = s.divDay.get(k2(u.divisionId, d)) || [];
   c += 6 * (gapsOf([...dd, p]) - gapsOf(dd)); // avoid free periods in a student's day
   c += 3 * dd.length; // spread across days
@@ -180,7 +182,7 @@ function totalPenalty(slots) {
   const s = makeState(slots);
   let pen = 0;
   for (const arr of s.divDay.values()) pen += 6 * gapsOf(arr);
-  for (const arr of s.subDay.values()) if (arr.length > 1) pen += arr.length > 2 ? 100 : (Math.abs(arr[0] - arr[1]) === 1 ? 2 : 25);
+  for (const arr of s.subDay.values()) if (arr.length > 1) pen += 1000 * (arr.length - 1) ** 2;
   for (const arr of s.profDay.values()) pen += 2 * gapsOf(arr) + (arr.length > 5 ? 20 : 0);
   return pen;
 }

@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Select } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, Skeleton } from '@/components/ui/misc';
+import { TheoryAllocationDialog } from './TheoryAllocationDialog';
 
 /**
  * Who teaches what — the ONLY place subjects are tied to professors.
@@ -17,6 +18,7 @@ export function TeachingAssignments({ cls }) {
   const toast = useToast(); const qc = useQueryClient();
   const q = useQuery({ queryKey: ['tt', 'assignments', cls.deptId, cls.semester], queryFn: () => api.get('/timetable/assignments', { deptId: cls.deptId, semester: cls.semester }) });
   const [pick, setPick] = useState({}); // `${subjectId}|${divisionId}` -> professorId | ''
+  const [split, setSplit] = useState(null);
   useEffect(() => setPick({}), [cls.deptId, cls.semester]);
   const cur = (s, t) => (`${s.id}|${t.divisionId}` in pick ? pick[`${s.id}|${t.divisionId}`] : t.professorId || '');
   const changed = useMemo(() => (q.data?.subjects || []).flatMap((s) => s.teachers
@@ -46,6 +48,7 @@ export function TeachingAssignments({ cls }) {
 
   return (
     <Card>
+      {split && <TheoryAllocationDialog cls={cls} subject={split.subject} teacher={split.teacher} division={divisions.find(d => d.id === split.teacher.divisionId)} professors={professors} onClose={() => setSplit(null)} />}
       <CardHeader><div><CardTitle>Who teaches what — {cls.deptCode} · Semester {cls.semester}</CardTitle><CardDescription>Subjects and professors are separate lists; here you connect them, per division. A professor can teach different divisions of the same subject, and one professor can teach several subjects.</CardDescription></div>
         <Button onClick={() => save.mutate()} loading={save.isPending} disabled={!changed.length}><Save className="h-4 w-4" />Save{changed.length ? ` (${changed.length})` : ''}</Button></CardHeader>
       <CardContent className="space-y-3">
@@ -76,6 +79,7 @@ export function TeachingAssignments({ cls }) {
                         <option value="">— not assigned —</option>
                         {facultyOptions(s)}
                       </Select>
+                      {s.lectureHours > 0 && <button type="button" className="mt-1 text-[11px] text-primary underline" disabled={ !t.professorId || !!changed.length } onClick={() => setSplit({ subject: s, teacher: t })}>{t.allocations?.length ? 'Edit theory split' : 'Split theory faculty'}</button>}
                     </td>
                   ))}
                   <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{facultyOptions(s)}</Select></td>

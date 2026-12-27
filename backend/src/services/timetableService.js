@@ -133,7 +133,10 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   if (divisionIds && divisions.length !== new Set(divisionIds).size) throw badRequest('Unknown division');
   const scopeIds = divisions.map((d) => d.id);
 
-  const professorIds = [...new Set(divisions.flatMap((d) => subjects.filter((s) => s.weekly > 0).map((s) => teacherOf(s, d.id)?.professorId)).filter(Boolean))];
+  const allocations = (await c.query(`SELECT a.*, u.full_name FROM subject_theory_allocations a
+    JOIN subjects s ON s.id=a.subject_id JOIN users u ON u.id=a.professor_id
+    WHERE s.dept_id=$1 AND s.semester=$2`, [deptId, semester])).rows;
+  const professorIds = [...new Set([...divisions.flatMap((d) => subjects.filter((s) => s.weekly > 0).map((s) => teacherOf(s, d.id)?.professorId)), ...allocations.map(a => a.professor_id)].filter(Boolean))];
   const availability = await loadAvailability(c, professorIds.length ? professorIds : null);
   const rooms = await loadRooms(c);
   const fixedRes = await
@@ -158,7 +161,18 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, batchCount: s.batchCount, size, credits: Number(s.credits) });
     }
   }
-  const result = generatePracticalTimetable({ divisions, lessons, config: cfg, availability, fixed, rooms, seed });
+  const theoryLessons = lessons.flatMap(l => {
+    const split = allocations.filter(a => a.subject_id === l.subjectId && a.division_id === l.divisionId);
+    if (!split.length) return [l];
+    if (split.reduce((n,a) => n+a.periods, 0) !== subjects.find(s => s.id === l.subjectId).lectureHours)
+      throw conflict('Theory allocation no longer matches subject hours. Update the faculty split.');
+    const locked = lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab');
+    const remaining = split.map(a => ({ ...l, professorId: a.professor_id, count: a.periods - locked.filter(x => x.professorId === a.professor_id).length }));
+    if (remaining.some(x => x.count < 0) || remaining.reduce((n,x) => n+x.count, 0) !== l.count)
+      throw conflict('Locked lectures do not match the theory faculty allocation. Review the locked slots.');
+    return remaining;
+  });
+  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed });
   const electiveIds=subjects.filter(s=>s.kind==='elective' && s.labHours>0).map(s=>s.id);
   const practicalRows=(await c.query(`SELECT b.id,b.division_id AS "divisionId",b.subject_id AS "subjectId",b.batch_number AS "batchNumber",d.semester,d.name AS "divisionName"
       FROM practical_batches b LEFT JOIN divisions d ON d.id=b.division_id
@@ -224,7 +238,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     }
   }
   const maps = makeMaps(divisions, subjects);
-  const teacherName = new Map(divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]));
+  const teacherName = new Map([...divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]), ...allocations.map(a => [a.professor_id, a.full_name])]);
   const preview = [...lockedHere, ...result.slots].map((x, i) => ({
     draftIndex: i < lockedHere.length ? null : i - lockedHere.length,
     ...x, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
@@ -397,14 +411,31 @@ export async function autoSplitDivisions(c, { deptId, semester, count, sortBy = 
 /** Matrix for one class: every subject × every division with the effective teacher. */
 export async function getAssignments(c, deptId, semester) {
   const { divisions, subjects, teacherOf, over } = await loadClass(c, deptId, semester);
+  const allocations = (await c.query(`SELECT a.subject_id, a.division_id, a.professor_id, a.periods
+    FROM subject_theory_allocations a JOIN subjects s ON s.id=a.subject_id
+    WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY a.professor_id`, [deptId, semester])).rows;
   return {
     divisions: divisions.map((d) => ({ id: d.id, name: d.name, students: d.size, mentorId: d.mentorId ?? null, mentorName: d.mentorName ?? null })),
     subjects: subjects.map((s) => ({
       id: s.id, code: s.code, name: s.name, credits: Number(s.credits), weekly: s.weekly,
       lectureHours: s.lectureHours, labHours: s.labHours, labType: s.labType, batchCount: s.batchCount,
-      teachers: divisions.map((d) => { const t = teacherOf(s, d.id); return { divisionId: d.id, professorId: t?.professorId ?? null, professorName: t?.professorName ?? null, overridden: over.has(`${s.id}|${d.id}`) }; }),
+      teachers: divisions.map((d) => { const t = teacherOf(s, d.id); return { divisionId: d.id, professorId: t?.professorId ?? null, professorName: t?.professorName ?? null, overridden: over.has(`${s.id}|${d.id}`), allocations: allocations.filter(a => a.subject_id === s.id && a.division_id === d.id).map(a => ({ professorId: a.professor_id, periods: a.periods })) }; }),
     })),
   };
+}
+
+export async function saveTheoryAllocations(c, { deptId, semester, subjectId, divisionId, allocations }) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+  const { subjects, divisions } = await loadClass(c, deptId, semester);
+  const subject = subjects.find(s => s.id === subjectId);
+  if (!subject || !divisions.some(d => d.id === divisionId)) throw badRequest('Subject and division must belong to this class');
+  if (new Set(allocations.map(a => a.professorId)).size !== allocations.length) throw badRequest('Duplicate faculty');
+  if (allocations.length && allocations.reduce((n, a) => n + a.periods, 0) !== subject.lectureHours) throw badRequest(`Allocate exactly ${subject.lectureHours} theory periods`);
+  const ids = allocations.map(a => a.professorId);
+  if (ids.length && (await c.query("SELECT 1 FROM users WHERE id=ANY($1::uuid[]) AND role='professor' AND status='active'", [ids])).rowCount !== ids.length) throw badRequest('Select active faculty');
+  await c.query('DELETE FROM subject_theory_allocations WHERE subject_id=$1 AND division_id=$2', [subjectId, divisionId]);
+  for (const a of allocations) await c.query('INSERT INTO subject_theory_allocations (subject_id,division_id,professor_id,periods) VALUES ($1,$2,$3,$4)', [subjectId, divisionId, a.professorId, a.periods]);
+  await c.query('DELETE FROM timetable_slots WHERE subject_id=$1 AND division_id=$2 AND session_type <> $3', [subjectId, divisionId, 'lab']);
 }
 export async function listProfessors(c, deptId) {
   const { rows } = await c.query(

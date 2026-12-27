@@ -394,6 +394,14 @@ r.put('/assignments', staff,
     res.json(out);
   }));
 
+r.put('/theory-allocations', staff,
+  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), subjectId: z.number().int().positive(), divisionId: z.number().int().positive(), allocations: z.array(z.object({ professorId: z.string().uuid(), periods: z.number().int().min(1).max(12) }).strict()).max(12) }) }),
+  manage(deptFromQueryOrBody), asyncHandler(async (req, res) => {
+    await withTransaction(c => tt.saveTheoryAllocations(c, req.body));
+    await audit(req.user.id, 'timetable.theory-allocations', 'subject', req.body.subjectId, { divisionId: req.body.divisionId });
+    res.json({ ok: true });
+  }));
+
 r.put('/professors/:id/workload', staff,
   validate({ params: uuidParam, body: strictObj({ deptId: z.number().int().positive(), hours: z.number().int().min(0).max(168) }) }),
   manage(deptFromQueryOrBody), asyncHandler(async (req,res) => {

@@ -122,8 +122,11 @@ export default function TimetableManager() {
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
-            {preview.unplaced.length > 0 && <ul className="w-full space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• {cls.divisions.find((d) => d.id === u.divisionId)?.name ? `Division ${cls.divisions.find((d) => d.id === u.divisionId).name}` : ''}: {subjects.data?.find((s) => s.id === u.subjectId)?.name} — {u.missing} lecture(s) missing. {u.reason}</li>)}</ul>}
-            {preview.report && !preview.report.canApply && <ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} />}
+            {(preview.unplaced.length > 0 || (preview.report && !preview.report.canApply)) && <details className="w-full rounded-lg border bg-card p-3">
+              <summary className="cursor-pointer text-sm font-medium">View scheduling details</summary>
+              {preview.unplaced.length > 0 && <ul className="mt-3 space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• Division {divisions.find(d => d.id === u.divisionId)?.name || u.divisionId} · {subjects.data?.find(s => s.id === u.subjectId)?.name || u.subjectCode} · {u.missing} period(s) missing. {u.reason?.replace(/professor [0-9a-f-]{36}/gi, 'assigned professor')}</li>)}</ul>}
+              {preview.report && !preview.report.canApply && <div className="mt-3"><ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} /></div>}
+            </details>}
           </CardContent></Card>
         )}
 

@@ -278,6 +278,9 @@ r.get('/teachers', validate({ query: z.object({ deptId: z.coerce.number().int().
   const { rows } = await query(
     `SELECT u.id, u.full_name, u.login_id, u.email, u.phone, u.status, d.id AS dept_id, d.code AS dept_code, pp.is_hod, pp.designation, pp.weekly_workload_hours, to_char(pp.joining_date,'YYYY-MM-DD') AS joining_date, c.name AS cabin,
             ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS expertise_ids,
+            COALESCE((SELECT json_agg(json_build_object('code', s.code, 'class', d2.code || ' S' || s.semester, 'division', dv.name, 'periods', a.periods))
+              FROM subject_theory_allocations a JOIN subjects s ON s.id=a.subject_id JOIN divisions dv ON dv.id=a.division_id
+              JOIN departments d2 ON d2.id=s.dept_id WHERE a.professor_id=u.id), '[]') AS theory_allocations,
             COALESCE((SELECT json_agg(json_build_object('subjectId', s.id, 'code', s.code, 'name', s.name, 'class', sd.code || ' S' || s.semester, 'division', dv.name, 'divisionId', dv.id) ORDER BY sd.code, s.semester, s.code, dv.name)
                         FROM subject_teachers st JOIN subjects s ON s.id=st.subject_id JOIN divisions dv ON dv.id=st.division_id JOIN departments sd ON sd.id=s.dept_id WHERE st.professor_id=u.id), '[]') AS teaching,
             COALESCE((SELECT json_agg(json_build_object('id', dv.id, 'label', md.code || ' S' || dv.semester || '-' || dv.name, 'students', (SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id)) ORDER BY md.code, dv.semester, dv.name)
