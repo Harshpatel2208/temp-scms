@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { checkBlock } from '../lib/timetableBlocks.js';
+import { divisionConflict, lessonLookup } from '../lib/electiveScheduling.js';
 import { getConfig } from './timetableService.js';
 import { HttpError, badRequest, conflict, notFound } from '../utils.js';
 import { weeklyWorkload } from '../lib/timetableHours.js';
@@ -53,7 +54,12 @@ async function validate(c, block, rows, config) {
     : 'SELECT count(*)::int n FROM student_profiles WHERE division_id=$1', [subject.kind === 'elective' ? block.subjectId : block.divisionId])).rows[0].n : 0;
   const batches = subject.kind === 'elective' ? subject.practical_batch_count : 3;
   const batchSize = Math.ceil(count / batches);
-  const result = checkBlock({ block, slots: rows, config, room, batchSize, limit });
+  const groupSubjects = (await c.query(`SELECT s.id, s.kind, s.group_id AS "groupId", g.pick_count AS "pickCount"
+    FROM subjects s LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.dept_id=$1 AND s.semester=$2`,
+    [subject.dept_id,subject.semester])).rows;
+  const lookup = lessonLookup(groupSubjects.map(s=>({...s,subjectId:s.id,divisionId:block.divisionId})));
+  const result = checkBlock({ block, slots: rows, config, room, batchSize, limit,
+    divisionOverlap:(a,b)=>divisionConflict(a,b,lookup) });
   if (result.warnings.some(w=>w.code==='WORKLOAD')) {
     const sessionId = block.sessionType === 'lab' ? (block.sessionId || 'proposed-block') : null;
     const proposed = result.occupied.map(period=>({...block,sessionId,period}));

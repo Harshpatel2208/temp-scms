@@ -101,8 +101,8 @@ async function loadClass(c, deptId, semester) {
                     (SELECT count(*) FROM student_profiles sp JOIN users u ON u.id=sp.user_id WHERE sp.division_id=dv.id AND u.status='active')::int AS size
                FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id WHERE dv.dept_id=$1 AND dv.semester=$2 ORDER BY dv.name`, [deptId, semester]);
   const subs = await
-    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
-               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
+    c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", g.pick_count AS "pickCount", s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
+               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
   const asg = await c.query('SELECT a.subject_id, a.division_id, a.professor_id, u.full_name FROM subject_division_professors a JOIN users u ON u.id=a.professor_id JOIN subjects s ON s.id=a.subject_id WHERE s.dept_id=$1 AND s.semester=$2', [deptId, semester]);
   const over = new Map(asg.rows.map((x) => [`${x.subject_id}|${x.division_id}`, { professorId: x.professor_id, professorName: x.full_name }]));
   /** Effective teacher of a subject in one division (division override, else the subject's default professor). */
@@ -156,9 +156,11 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       const teacher = teacherOf(s, d.id);
       if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no assigned professor, so its theory and practical sessions cannot be generated` }); continue; }
       const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
-      const size = s.kind === 'elective' ? (await c.query("SELECT count(*)::int n FROM registrations WHERE subject_id=$1 AND status='registered'", [s.id])).rows[0].n : d.size;
+      const size = s.kind === 'elective' ? (await c.query(`SELECT count(*)::int n FROM registrations r
+        JOIN student_profiles sp ON sp.user_id=r.student_id
+        WHERE r.subject_id=$1 AND r.status='registered' AND sp.division_id=$2`, [s.id,d.id])).rows[0].n : d.size;
       const theoryHave = lockedHere.filter(x => x.divisionId === d.id && x.subjectId === s.id && x.sessionType !== 'lab').length;
-      lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, batchCount: s.batchCount, size, credits: Number(s.credits) });
+      lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, groupId: s.groupId, pickCount: s.pickCount, batchCount: s.batchCount, size: s.kind === 'elective' && s.pickCount === 1 && !size ? d.size : size, credits: Number(s.credits) });
     }
   }
   const theoryLessons = lessons.flatMap(l => {
@@ -193,7 +195,12 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   for (const move of draftMoves) {
     const slot = result.slots[move.index];
     if (!slot) throw badRequest('Unknown preview slot. Generate a new preview.');
-    const group = slot.sessionType === 'lab' && slot.sessionId ? result.slots.filter(x => x.sessionId === slot.sessionId) : [slot];
+    const lesson = lessons.find(l=>l.divisionId===slot.divisionId && l.subjectId===slot.subjectId);
+    const group = slot.sessionType === 'lab' && slot.sessionId ? result.slots.filter(x => x.sessionId === slot.sessionId)
+      : lesson?.kind==='elective' && lesson.groupId != null && lesson.pickCount===1
+        ? result.slots.filter(x=>x.sessionType==='theory' && x.divisionId===slot.divisionId &&
+          x.weekday===slot.weekday && x.period===slot.period && lessons.some(l=>l.divisionId===x.divisionId &&
+            l.subjectId===x.subjectId && l.groupId===lesson.groupId)) : [slot];
     const offset = move.period - Math.min(...group.map(x => x.period));
     if (!cfg.workingDays.includes(move.weekday) || group.some(x => !periods.some(p => p.period === x.period + offset && isAvailable(availability, x.professorId, move.weekday, p))))
       throw badRequest('The selected period is outside working hours or faculty availability.');

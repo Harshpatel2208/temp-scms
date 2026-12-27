@@ -15,7 +15,12 @@ export const subjectStyle = (id, dashed) => ({
  */
 export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, today = new Date().getDay(), className }) {
   const days = [...config.workingDays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first
-  const at = new Map(slots.map((s) => [`${s.weekday}|${s.period}`, s]));
+  const at = new Map();
+  for (const s of slots) {
+    const key = `${s.weekday}|${s.period}`;
+    if (!at.has(key)) at.set(key, []);
+    at.get(key).push(s);
+  }
   return (
     <div className={cn('scroll-thin overflow-x-auto rounded-lg border bg-card', className)}>
       <table className="w-full min-w-[760px] table-fixed border-collapse text-left">
@@ -40,14 +45,23 @@ export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick
                 <tr className="border-t">
                   <th scope="row" className="px-3 py-2 align-top"><p className="text-sm font-semibold">P{p.period}</p><p className="tabular text-[10px] font-normal text-muted-foreground">{p.start}–{p.end}</p></th>
                   {days.map((d) => {
-                    const s = at.get(`${d}|${p.period}`);
+                    const entries = at.get(`${d}|${p.period}`) || [];
                     const isSel = selected && selected.weekday === d && selected.period === p.period;
                     return (
                       <td key={d} className={cn('h-[68px] p-1 align-top', d === today && 'bg-primary/[0.03]')}>
-                        <div onClick={onCellClick ? () => onCellClick(d, p.period, s) : undefined} role={onCellClick ? 'button' : undefined}
-                          className={cn('h-full w-full overflow-hidden rounded-md', s && 'border p-1.5 text-xs', onCellClick && 'cursor-pointer', !s && onCellClick && 'border border-dashed border-transparent hover:border-border hover:bg-muted/40', isSel && 'ring-2 ring-accent ring-offset-1 ring-offset-card')}
-                          style={s ? subjectStyle(s.subjectId, s.preview) : undefined}>
-                          {s ? cell(s, d, p.period) : empty?.(d, p.period)}
+                        <div className={cn('flex h-full flex-col gap-1', isSel && 'ring-2 ring-accent ring-offset-1 ring-offset-card')}>
+                          {entries.length ? entries.map((s, index) => (
+                            <div key={s.id ?? s.draftIndex ?? `${s.subjectId}-${s.sessionId || ''}-${index}`}
+                              onClick={onCellClick ? () => onCellClick(d, p.period, s) : undefined} role={onCellClick ? 'button' : undefined}
+                              className={cn('w-full overflow-hidden rounded-md border p-1.5 text-xs', onCellClick && 'cursor-pointer')}
+                              style={subjectStyle(s.subjectId, s.preview)}>
+                              {cell(s, d, p.period)}
+                            </div>
+                          )) : <div onClick={onCellClick ? () => onCellClick(d, p.period, undefined) : undefined}
+                            role={onCellClick ? 'button' : undefined}
+                            className={cn('h-full w-full rounded-md', onCellClick && 'cursor-pointer border border-dashed border-transparent hover:border-border hover:bg-muted/40')}>
+                            {empty?.(d, p.period)}
+                          </div>}
                         </div>
                       </td>
                     );

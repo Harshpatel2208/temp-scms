@@ -72,6 +72,14 @@ export async function updateGroup(c, planId, groupId, patch) {
   const g = await groupOf(c, planId, groupId);
   const opts = (await c.query('SELECT count(*)::int AS n FROM subjects WHERE group_id=$1', [groupId])).rows[0].n;
   const pick = patch.pickCount ?? g.pick_count;
+  if (pick !== 1 && g.pick_count === 1) {
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+    const parallel = await c.query(`SELECT 1 FROM timetable_slots a JOIN timetable_slots b
+      ON a.division_id=b.division_id AND a.weekday=b.weekday AND a.period=b.period AND a.subject_id<>b.subject_id
+      JOIN subjects sa ON sa.id=a.subject_id JOIN subjects sb ON sb.id=b.subject_id
+      WHERE sa.group_id=$1 AND sb.group_id=$1 LIMIT 1`, [groupId]);
+    if (parallel.rowCount) throw conflict('Remove parallel timetable sessions for this group before changing its choice count.', 'GROUP_IN_USE');
+  }
   if (opts > 0 && pick > opts) throw badRequest(`Students pick ${pick} but the group only has ${opts} subject${opts > 1 ? 's' : ''}`);
   if (pick < g.pick_count) { // asking for fewer: nobody may already hold more than that
     const most = (await c.query("SELECT COALESCE(max(n), 0)::int AS m FROM (SELECT count(*) AS n FROM registrations r JOIN subjects s ON s.id=r.subject_id WHERE s.group_id=$1 AND r.status='registered' GROUP BY r.student_id) x", [groupId])).rows[0].m;

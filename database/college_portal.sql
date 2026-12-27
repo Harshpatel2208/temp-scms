@@ -2495,3 +2495,63 @@ DROP TRIGGER IF EXISTS timetable_batch_identity ON timetable_slots;
 CREATE TRIGGER timetable_batch_identity BEFORE INSERT OR UPDATE OF division_id,subject_id,session_type,batch_key,batch_id
   ON timetable_slots FOR EACH ROW EXECUTE FUNCTION check_timetable_batch_identity();
 COMMIT;
+
+BEGIN;
+ALTER TABLE subjects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+ALTER TABLE subjects DROP CONSTRAINT IF EXISTS subjects_lecture_hours_check;
+ALTER TABLE subjects ADD CONSTRAINT subjects_lecture_hours_check CHECK (lecture_hours >= 0);
+COMMIT;
+
+CREATE OR REPLACE VIEW subject_roster AS
+  SELECT s.id AS subject_id, sp.user_id AS student_id
+    FROM subjects s JOIN student_profiles sp ON sp.dept_id=s.dept_id AND sp.semester=s.semester
+    JOIN users u ON u.id=sp.user_id AND u.status='active' WHERE s.kind='core' AND s.archived_at IS NULL
+  UNION ALL
+  SELECT r.subject_id,r.student_id FROM registrations r JOIN users u ON u.id=r.student_id AND u.status='active'
+    JOIN subjects s ON s.id=r.subject_id WHERE r.status='registered' AND s.archived_at IS NULL;
+CREATE OR REPLACE VIEW subject_teachers AS
+  SELECT s.id AS subject_id,dv.id AS division_id,COALESCE(a.professor_id,s.professor_id) AS professor_id
+    FROM subjects s JOIN divisions dv ON dv.dept_id=s.dept_id AND dv.semester=s.semester
+    LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=dv.id
+    WHERE s.archived_at IS NULL AND COALESCE(a.professor_id,s.professor_id) IS NOT NULL;
+
+
+ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS designation_before_hod varchar(60);
+CREATE TABLE IF NOT EXISTS professor_subject_expertise (
+  professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
+  subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  PRIMARY KEY (professor_id,subject_id));
+CREATE TABLE IF NOT EXISTS subject_theory_allocations (
+  subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  division_id integer NOT NULL REFERENCES divisions(id) ON DELETE CASCADE,
+  professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
+  periods integer NOT NULL CHECK (periods>0),
+  PRIMARY KEY (subject_id,division_id,professor_id));
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtext('timetable'));
+DROP INDEX IF EXISTS slots_theory_division_uq;
+CREATE UNIQUE INDEX IF NOT EXISTS slots_theory_subject_uq
+  ON timetable_slots(division_id,subject_id,weekday,period) WHERE session_type='theory';
+CREATE OR REPLACE FUNCTION check_timetable_division_overlap() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('timetable'));
+  IF EXISTS (
+    SELECT 1 FROM timetable_slots t
+    JOIN subjects a ON a.id=t.subject_id JOIN subjects b ON b.id=NEW.subject_id
+    LEFT JOIN elective_groups g ON g.id=a.group_id
+    WHERE t.id<>NEW.id AND t.division_id=NEW.division_id
+      AND t.weekday=NEW.weekday AND t.period=NEW.period
+      AND NOT COALESCE((a.id<>b.id AND a.kind='elective' AND b.kind='elective'
+        AND a.group_id IS NOT NULL AND a.group_id=b.group_id AND COALESCE(g.pick_count,0)=1),false)
+      AND (t.session_type='theory' OR NEW.session_type='theory' OR t.batch_key=NEW.batch_key
+        OR (a.id<>b.id AND (a.group_id IS NOT NULL OR b.group_id IS NOT NULL)))
+  ) THEN
+    RAISE EXCEPTION 'Division or practical batch already scheduled in this period'
+      USING ERRCODE='23505', CONSTRAINT='slots_batch_overlap';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS timetable_division_overlap ON timetable_slots;
+CREATE TRIGGER timetable_division_overlap BEFORE INSERT OR UPDATE OF division_id,subject_id,weekday,period,session_type,batch_key
+  ON timetable_slots FOR EACH ROW EXECUTE FUNCTION check_timetable_division_overlap();
+COMMIT;

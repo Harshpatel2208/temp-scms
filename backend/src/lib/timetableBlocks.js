@@ -2,7 +2,7 @@ import { buildPeriods } from './timetable.js';
 import { weeklyWorkload } from './timetableHours.js';
 
 /** Validate all periods occupied by a block against the rest of the timetable. */
-export function checkBlock({ block, slots, config, room, batchSize = 0, limit = 18 }) {
+export function checkBlock({ block, slots, config, room, batchSize = 0, limit = 18, divisionOverlap = null }) {
   const periods = buildPeriods(config);
   const duration = block.sessionType === 'lab' ? 2 : 1;
   const occupied = Array.from({ length: duration }, (_, i) => block.period + i);
@@ -18,7 +18,7 @@ export function checkBlock({ block, slots, config, room, batchSize = 0, limit = 
   for (const s of others) {
     if (s.professorId === block.professorId) hard.push('Professor is already teaching in this period');
     if (block.roomId != null && s.roomId === block.roomId) hard.push('Room is already in use in this period');
-    if (s.divisionId === block.divisionId && (block.sessionType !== 'lab' || s.sessionType !== 'lab' || s.batchKey === block.batchKey))
+    if (divisionOverlap ? divisionOverlap(block,s) : s.divisionId === block.divisionId && (block.sessionType !== 'lab' || s.sessionType !== 'lab' || s.batchKey === block.batchKey))
       hard.push('Division or batch already has a class in this period');
   }
   if (block.sessionType === 'lab' && slots.some(s => s.divisionId === block.divisionId && s.subjectId === block.subjectId && s.batchKey === block.batchKey && s.weekday === block.weekday))

@@ -1,6 +1,8 @@
+import { divisionConflict, lessonLookup } from './electiveScheduling.js';
 /** Build a preview report from the same slots that will be published. */
 export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms, lessons, workloadWarnings = [] }) {
   const scope = new Set(scopeIds);
+  const lookup = lessonLookup(lessons);
   const roomById = new Map(rooms.map(r=>[r.id,r]));
   const divisionById = new Map(divisions.map(d=>[d.id,d]));
   const conflicts = { professor:[], classroom:[], laboratory:[], batch:[] };
@@ -27,7 +29,8 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
     const a=slots[i];
     if (scope.has(a.divisionId)) {
       const home=divisionById.get(a.divisionId)?.fixedClassroomId;
-      if (a.sessionType!=='lab' && home && a.roomId!==home) fixedViolations.push(detail(a));
+      const l = lookup(a.divisionId,a.subjectId);
+      if (a.sessionType!=='lab' && home && a.roomId!==home && !(l?.kind==='elective' && l.groupId != null && l.pickCount===1)) fixedViolations.push(detail(a));
       if (a.sessionType==='lab' && !seenSessions.has(a.sessionId || i)) {
         seenSessions.add(a.sessionId || i);
         const l=lessons.find(x=>x.divisionId===a.divisionId && x.subjectId===a.subjectId);
@@ -46,7 +49,7 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
         const category=roomById.get(a.roomId)?.room_type;
         conflicts[category && category!=='CLASSROOM' ? 'laboratory' : 'classroom'].push(pair);
       }
-      if (a.divisionId===b.divisionId && (a.sessionType!=='lab' || b.sessionType!=='lab' || a.batchKey===b.batchKey))
+      if (divisionConflict(a,b,lookup))
         conflicts.batch.push(pair);
     }
     peers.push(a);

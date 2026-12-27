@@ -1,6 +1,7 @@
 import cluster from 'node:cluster';
 import os from 'node:os';
 import http from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { config } from './config.js';
 
 const workers = config.workers === 'max' ? os.availableParallelism() : config.workers;
@@ -53,6 +54,12 @@ CREATE OR REPLACE VIEW subject_teachers AS
     professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
     periods integer NOT NULL CHECK (periods > 0),
     PRIMARY KEY (subject_id, division_id, professor_id))`);
+
+  // Install the elective overlap rule on existing deployments as well.
+  const electiveRule = await pool.query("SELECT to_regclass('public.slots_theory_subject_uq') AS installed");
+  if (!electiveRule.rows[0].installed) {
+    await pool.query(await readFile(new URL('./sql/parallelElectives.sql', import.meta.url), 'utf8'));
+  }
 
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy

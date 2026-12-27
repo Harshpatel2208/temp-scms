@@ -84,7 +84,7 @@ export default function Semesters() {
               {part === 'choice' && d.groups.map((g) => (
                 <Card key={g.id}>
                   <CardHeader><div><CardTitle className="flex items-center gap-2">{g.name}<Badge tone="accent">choose {g.pick_count} of {g.options.length || '…'}</Badge></CardTitle>
-                    <CardDescription>Each student picks {g.pick_count} subject{g.pick_count > 1 ? 's' : ''} from this group.</CardDescription></div>
+                    <CardDescription>Each student picks {g.pick_count} subject{g.pick_count > 1 ? 's' : ''} from this group. {g.pick_count === 1 ? 'Timetable generation places alternatives together when faculty and rooms are available.' : 'Options are scheduled separately so students can take multiple subjects.'}</CardDescription></div>
                     <div className="flex items-center gap-3"><Switch checked={g.open} onChange={(v) => patchGroup.mutate({ id: g.id, open: v })} label={g.open ? 'Choosing open' : 'Choosing closed'} /><span className="text-xs text-muted-foreground">{g.open ? 'open' : 'closed'}</span>
                       <Button size="sm" variant="outline" onClick={() => setGrp({ id: g.id, name: g.name, pick: g.pick_count })}><Pencil className="h-3.5 w-3.5" />Edit</Button>
                       <Button size="sm" variant="outline" onClick={() => openLink(g.id)}><Plus className="h-3.5 w-3.5" />Add option</Button>
