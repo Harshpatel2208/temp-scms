@@ -131,9 +131,9 @@ r.get('/classes', staff, validate({ query: z.object({ all: z.enum(['0', '1']).de
             COALESCE((SELECT json_agg(json_build_object('id',dv.id,'name',dv.name,'fixedRoomId',dv.fixed_classroom_id,'mentorId',dv.mentor_id,'mentorName',(SELECT full_name FROM users WHERE id=dv.mentor_id),'students',(SELECT count(*) FROM student_profiles sp WHERE sp.division_id=dv.id),
                        'slots',(SELECT count(*) FROM timetable_slots t WHERE t.division_id=dv.id)) ORDER BY dv.name)
                       FROM divisions dv WHERE dv.dept_id=d.id AND dv.semester=c.semester),'[]') AS divisions,
-            (SELECT count(*) FROM subjects s WHERE s.dept_id=d.id AND s.semester=c.semester)::int AS subjects,
+            (SELECT count(*) FROM subjects s WHERE s.archived_at IS NULL AND s.dept_id=d.id AND s.semester=c.semester)::int AS subjects,
             (SELECT count(*) FROM student_profiles sp WHERE sp.dept_id=d.id AND sp.semester=c.semester)::int AS students
-       FROM (SELECT dept_id, semester FROM subjects WHERE weekly_periods > 0 UNION   -- finished semesters kept on record (no periods) are not timetabled
+       FROM (SELECT dept_id, semester FROM subjects WHERE archived_at IS NULL AND (lecture_hours > 0 OR lab_hours > 0) UNION   -- finished semesters kept on record (no periods) are not timetabled
              SELECT dept_id, semester FROM student_profiles UNION SELECT dept_id, semester FROM divisions
              UNION SELECT dp.id, g FROM departments dp CROSS JOIN generate_series(1, 12) g WHERE $3::boolean) c      -- all=1: every possible semester, even with no data yet
        JOIN departments d ON d.id=c.dept_id
@@ -175,7 +175,7 @@ r.get('/subjects', staff, validate({ query: z.object({ deptId: dept, semester: s
             COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'professorId', t.professor_id, 'professorName', tu.full_name) ORDER BY t.division_id)
                         FROM subject_teachers t JOIN users tu ON tu.id=t.professor_id WHERE t.subject_id=s.id), '[]') AS teachers
        FROM subjects s LEFT JOIN users u ON u.id=s.professor_id
-      WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [req.query.deptId, req.query.semester]);
+      WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [req.query.deptId, req.query.semester]);
   res.json(rows);
 }));
 r.get('/rooms', staff, asyncHandler(async (_req, res) => res.json((await query(

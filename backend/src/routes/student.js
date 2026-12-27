@@ -84,7 +84,7 @@ r.get(
               count(r.*) FILTER (WHERE r.status = 'P') AS present,
               count(r.*) FILTER (WHERE r.status = 'L') AS leave,
               count(r.*) AS total
-         FROM student_profiles sp JOIN subjects s ON s.dept_id=sp.dept_id AND s.semester=sp.semester
+         FROM student_profiles sp JOIN subjects s ON s.dept_id=sp.dept_id AND s.semester=sp.semester AND s.archived_at IS NULL
          LEFT JOIN attendance_sessions a ON a.subject_id=s.id
          LEFT JOIN attendance_records r ON r.session_id=a.id AND r.student_id=sp.user_id
         WHERE sp.user_id=$1 GROUP BY s.id ORDER BY s.code`, [req.user.id]);
@@ -135,7 +135,7 @@ r.get('/cabins', requireModule('student', 'seatCabin'), asyncHandler(async (req,
     `SELECT u.id, u.full_name, pp.designation, s.code AS subject_code, s.name AS subject_name, c.name AS cabin, c.building, c.floor,
             COALESCE((SELECT json_agg(json_build_object('weekday',h.weekday,'start',to_char(h.start_time,'HH24:MI'),'end',to_char(h.end_time,'HH24:MI')) ORDER BY h.weekday,h.start_time)
                         FROM cabin_hours h WHERE h.professor_id=u.id),'[]') AS hours
-       FROM student_profiles sp JOIN subjects s ON s.dept_id=sp.dept_id AND s.semester=sp.semester
+       FROM student_profiles sp JOIN subjects s ON s.dept_id=sp.dept_id AND s.semester=sp.semester AND s.archived_at IS NULL
        JOIN users u ON u.id = COALESCE((SELECT a.professor_id FROM subject_division_professors a WHERE a.subject_id=s.id AND a.division_id=sp.division_id), s.professor_id)
        JOIN professor_profiles pp ON pp.user_id=u.id LEFT JOIN cabins c ON c.id=pp.cabin_id
       WHERE sp.user_id=$1 ORDER BY u.full_name, s.code`, [req.user.id]);

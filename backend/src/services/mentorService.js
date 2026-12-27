@@ -60,7 +60,7 @@ export async function divisionGrant(db, requesterId, divisionId) {
 /** The student record as this user is entitled to see it — nothing more is ever put in the response. */
 export async function dossier(db, user, studentId) {
   const { level, student: s } = await accessFor(db, user, studentId);
-  const classSubjects = (await db.query('SELECT id FROM subjects WHERE dept_id=$1 AND semester=$2', [s.dept_id, s.semester])).rows.map((x) => x.id);
+  const classSubjects = (await db.query('SELECT id FROM subjects WHERE archived_at IS NULL AND dept_id=$1 AND semester=$2', [s.dept_id, s.semester])).rows.map((x) => x.id);
   const out = {
     access: level,
     student: { id: s.id, fullName: s.full_name, enrollmentNo: s.enrollment_no, deptCode: s.dept_code, semester: s.semester, division: s.division_id ? { id: s.division_id, name: s.division_name } : null, classTeacher: s.mentor_name ?? null },

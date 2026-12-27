@@ -8,8 +8,8 @@ const LOCK_TT = "SELECT pg_advisory_xact_lock(hashtext('timetable'))";
 export async function overview(db, deptId) {
   const { rows } = await db.query(
     `SELECT p.id, p.dept_id, d.code AS dept_code, p.semester, p.title,
-            (SELECT count(*) FROM subjects s WHERE s.dept_id = p.dept_id AND s.semester = p.semester)::int AS subjects,
-            (SELECT COALESCE(sum(s.credits), 0) FROM subjects s WHERE s.dept_id = p.dept_id AND s.semester = p.semester AND s.kind = 'core') AS core_credits,
+            (SELECT count(*) FROM subjects s WHERE s.archived_at IS NULL AND s.dept_id = p.dept_id AND s.semester = p.semester)::int AS subjects,
+            (SELECT COALESCE(sum(s.credits), 0) FROM subjects s WHERE s.archived_at IS NULL AND s.dept_id = p.dept_id AND s.semester = p.semester AND s.kind = 'core') AS core_credits,
             (SELECT count(*) FROM elective_groups g WHERE g.dept_id = p.dept_id AND g.semester = p.semester)::int AS groups,
             (SELECT count(*) FROM student_profiles sp WHERE sp.dept_id = p.dept_id AND sp.semester = p.semester)::int AS students
        FROM semester_plans p JOIN departments d ON d.id = p.dept_id WHERE ($1::int IS NULL OR p.dept_id = $1) ORDER BY d.code, p.semester`, [deptId ?? null]);
@@ -28,7 +28,7 @@ export async function deleteSemester(db, id) {
   const p = (await db.query('SELECT * FROM semester_plans WHERE id=$1', [id])).rows[0];
   if (!p) throw notFound('Semester not found');
   const used = (await db.query(
-    `SELECT (SELECT count(*) FROM subjects WHERE dept_id=$1 AND semester=$2) AS s, (SELECT count(*) FROM student_profiles WHERE dept_id=$1 AND semester=$2) AS st,
+    `SELECT (SELECT count(*) FROM subjects WHERE archived_at IS NULL AND dept_id=$1 AND semester=$2) AS s, (SELECT count(*) FROM student_profiles WHERE dept_id=$1 AND semester=$2) AS st,
             (SELECT count(*) FROM elective_groups WHERE dept_id=$1 AND semester=$2) AS g`, [p.dept_id, p.semester])).rows[0];
   if (+used.s || +used.st || +used.g) throw conflict('This semester still has subjects, elective groups or students — move or remove them first', 'SEMESTER_IN_USE');
   await db.query('DELETE FROM semester_plans WHERE id=$1', [id]);
@@ -40,10 +40,10 @@ export async function detail(db, id) {
   const subjects = (await db.query(
     `SELECT s.id, s.code, s.name, s.credits, s.kind, s.group_id, s.max_seats, s.weekly_periods, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, u.full_name AS professor,
             (SELECT count(*) FROM registrations r WHERE r.subject_id = s.id AND r.status = 'registered')::int AS chosen
-       FROM subjects s LEFT JOIN users u ON u.id = s.professor_id WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [p.dept_id, p.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
+       FROM subjects s LEFT JOIN users u ON u.id = s.professor_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [p.dept_id, p.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
   const groups = (await db.query('SELECT id, name, pick_count, open FROM elective_groups WHERE dept_id=$1 AND semester=$2 ORDER BY name', [p.dept_id, p.semester])).rows;
   const available = (await db.query(
-    'SELECT id, code, name, credits, semester FROM subjects WHERE dept_id=$1 AND semester <> $2 ORDER BY semester, code', [p.dept_id, p.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
+    'SELECT id, code, name, credits, semester FROM subjects WHERE archived_at IS NULL AND dept_id=$1 AND semester <> $2 ORDER BY semester, code', [p.dept_id, p.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
   const students = (await db.query('SELECT count(*)::int AS n FROM student_profiles WHERE dept_id=$1 AND semester=$2', [p.dept_id, p.semester])).rows[0].n;
   return {
     id: p.id, deptId: p.dept_id, deptCode: p.dept_code, deptName: p.dept_name, semester: p.semester, students,
@@ -126,8 +126,8 @@ export async function studentElectives(db, studentId) {
     `SELECT s.id, s.code, s.name, s.credits, s.group_id, s.max_seats, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, u.full_name AS professor,
             (SELECT count(*) FROM registrations r WHERE r.subject_id = s.id AND r.status = 'registered')::int AS taken,
             EXISTS (SELECT 1 FROM registrations r WHERE r.subject_id = s.id AND r.student_id = $3 AND r.status = 'registered') AS mine
-       FROM subjects s LEFT JOIN users u ON u.id = s.professor_id WHERE s.dept_id=$1 AND s.semester=$2 AND s.group_id IS NOT NULL ORDER BY s.code`, [sp.dept_id, sp.semester, studentId])).rows;
-  const coreRows = (await db.query("SELECT code, name, credits, syllabus_url, l_hours, t_hours, p_hours FROM subjects WHERE dept_id=$1 AND semester=$2 AND kind='core' ORDER BY code", [sp.dept_id, sp.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
+       FROM subjects s LEFT JOIN users u ON u.id = s.professor_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 AND s.group_id IS NOT NULL ORDER BY s.code`, [sp.dept_id, sp.semester, studentId])).rows;
+  const coreRows = (await db.query("SELECT code, name, credits, syllabus_url, l_hours, t_hours, p_hours FROM subjects WHERE archived_at IS NULL AND dept_id=$1 AND semester=$2 AND kind='core' ORDER BY code", [sp.dept_id, sp.semester])).rows.map((x) => ({ ...x, credits: Number(x.credits) }));
   const core = { n: coreRows.length, c: coreRows.reduce((a, x) => a + x.credits, 0) };
   return {
     semester: sp.semester, core: { subjects: core.n, credits: core.c, list: coreRows },

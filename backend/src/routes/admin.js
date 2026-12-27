@@ -331,7 +331,7 @@ r.get(
                           FROM subject_teachers t JOIN divisions dv ON dv.id=t.division_id JOIN users tu ON tu.id=t.professor_id
                           LEFT JOIN subject_division_professors a ON a.subject_id=t.subject_id AND a.division_id=t.division_id WHERE t.subject_id=s.id), '[]') AS teachers
          FROM subjects s JOIN departments d ON d.id=s.dept_id LEFT JOIN users u ON u.id=s.professor_id
-        WHERE ($1::int IS NULL OR s.dept_id=$1) AND ($2::int IS NULL OR s.semester=$2)
+        WHERE s.archived_at IS NULL AND ($1::int IS NULL OR s.dept_id=$1) AND ($2::int IS NULL OR s.semester=$2)
         ORDER BY d.code, s.semester, s.code`,
       [req.query.deptId ?? null, req.query.semester ?? null],
     );
@@ -345,7 +345,7 @@ const subjectBody = strictObj({
   semester: z.number().int().min(1).max(12),
   credits: z.number().min(0.5).max(12),
   weeklyPeriods: z.number().int().min(0).max(12).default(3),
-  lectureHours: z.number().int().min(1).max(12).optional(),
+  lectureHours: z.number().int().min(0).max(12).optional(),
   labHours: z.number().int().min(0).max(24).multipleOf(2).optional(),
   labType: z.enum(['COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB']).nullable().optional(),
   kind: z.enum(['core','elective']).optional(),
@@ -361,7 +361,7 @@ async function assertProfessor(id) {
 r.post('/subjects', validate({ body: subjectBody }), asyncHandler(async (req, res) => {
   const b = req.body;
   await assertProfessor(b.professorId);
-  const { rows } = await query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url,lecture_hours,lab_hours,lab_type,kind,practical_batch_count) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.lectureHours ?? b.weeklyPeriods, b.syllabusUrl ?? null, b.lectureHours ?? Math.max(1,b.weeklyPeriods), b.labHours ?? 0, b.labType ?? null, b.kind ?? 'core', b.practicalBatchCount ?? (b.kind === 'elective' ? 1 : 3)]);
+  const { rows } = await query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url,lecture_hours,lab_hours,lab_type,kind,practical_batch_count) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.lectureHours ?? b.weeklyPeriods, b.syllabusUrl ?? null, b.lectureHours ?? b.weeklyPeriods, b.labHours ?? 0, b.labType ?? null, b.kind ?? 'core', b.practicalBatchCount ?? (b.kind === 'elective' ? 1 : 3)]);
   res.status(201).json(rows[0]);
 }));
 r.put('/subjects/:id', validate({ params: idParam, body: subjectBody }), asyncHandler(async (req, res) => {
@@ -370,7 +370,7 @@ r.put('/subjects/:id', validate({ params: idParam, body: subjectBody }), asyncHa
   const rows = await withTransaction(async (c) => {
     const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!prev.rows[0]) throw notFound();
-    const lectureHours = b.lectureHours ?? Math.max(1, b.weeklyPeriods ?? prev.rows[0].lecture_hours);
+    const lectureHours = b.lectureHours ?? b.weeklyPeriods ?? prev.rows[0].lecture_hours;
     const labHours = b.labHours ?? prev.rows[0].lab_hours;
     if (labHours === 0) {
       const practicals = await c.query("SELECT 1 FROM timetable_slots WHERE subject_id=$1 AND session_type='lab' LIMIT 1", [req.params.id]);

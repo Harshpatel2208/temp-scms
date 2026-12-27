@@ -1,0 +1,682 @@
+[
+  {
+    "code": "CC101-N",
+    "name": "Engineering Mathematics – I",
+    "semester": 1,
+    "l": 4,
+    "t": 1,
+    "p": 0,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CC103-N",
+    "name": "Fundamental of Programming",
+    "semester": 1,
+    "l": 2,
+    "t": 0,
+    "p": 4,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CC107-N",
+    "name": "Engineering Physics",
+    "semester": 1,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CC109-N",
+    "name": "Elements OF Civil Engineering",
+    "semester": 1,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CC110-N",
+    "name": "Engineering Graphics",
+    "semester": 1,
+    "l": 3,
+    "t": 0,
+    "p": 4,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "UE101",
+    "name": "Environmental Science",
+    "semester": 1,
+    "l": 2,
+    "t": 0,
+    "p": 0,
+    "credits": 2,
+    "kind": "core"
+  },
+  {
+    "code": "CC102-N",
+    "name": "Basic Electrical & Electronics Engineering",
+    "semester": 2,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CC104-N",
+    "name": "Fundamental OF Mechanical Engineering",
+    "semester": 2,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CC105-N",
+    "name": "Workshop (EC/CE/IT)",
+    "semester": 2,
+    "l": 0,
+    "t": 0,
+    "p": 2,
+    "credits": 1,
+    "kind": "core"
+  },
+  {
+    "code": "CC106-N",
+    "name": "Business Communication AND Presentation Skills",
+    "semester": 2,
+    "l": 2,
+    "t": 0,
+    "p": 2,
+    "credits": 3,
+    "kind": "core"
+  },
+  {
+    "code": "CC111-N",
+    "name": "Object Oriented Programming using C++",
+    "semester": 2,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CC201-N",
+    "name": "Engineering Mathematics – II",
+    "semester": 2,
+    "l": 4,
+    "t": 1,
+    "p": 0,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "UE102",
+    "name": "Introduction to Information & Communication Technology",
+    "semester": 2,
+    "l": 2,
+    "t": 0,
+    "p": 0,
+    "credits": 2,
+    "kind": "core"
+  },
+  {
+    "code": "CC302B-N",
+    "name": "Discrete Mathematics",
+    "semester": 3,
+    "l": 3,
+    "t": 1,
+    "p": 0,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT303-N",
+    "name": "Data Structures & Algorithms",
+    "semester": 3,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT304-N",
+    "name": "Digital Electronics",
+    "semester": 3,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT305-N",
+    "name": "IT Workshop (Web Designing)",
+    "semester": 3,
+    "l": 2,
+    "t": 0,
+    "p": 4,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT306-N",
+    "name": "Database Management Systems",
+    "semester": 3,
+    "l": 4,
+    "t": 0,
+    "p": 4,
+    "credits": 6,
+    "kind": "core"
+  },
+  {
+    "code": "CC301-N",
+    "name": "Principles of Management",
+    "semester": 4,
+    "l": 3,
+    "t": 0,
+    "p": 0,
+    "credits": 2,
+    "kind": "core"
+  },
+  {
+    "code": "CC402B-N",
+    "name": "Probability, Statistics and Numerical Methods",
+    "semester": 4,
+    "l": 3,
+    "t": 1,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT403-N",
+    "name": "Computer Organization & Architecture",
+    "semester": 4,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT404-N",
+    "name": "Operating Systems",
+    "semester": 4,
+    "l": 4,
+    "t": 0,
+    "p": 4,
+    "credits": 6,
+    "kind": "core"
+  },
+  {
+    "code": "CT405-N",
+    "name": "Object Oriented Programming using Java",
+    "semester": 4,
+    "l": 3,
+    "t": 0,
+    "p": 4,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CE502-N",
+    "name": "Microprocessor Architecture and Programming",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CE503-N",
+    "name": "Theory of Computation",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 0,
+    "credits": 3,
+    "kind": "core"
+  },
+  {
+    "code": "CE504-N",
+    "name": "Design & Analysis of Algorithms",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CE505-N",
+    "name": "Computer Networks",
+    "semester": 5,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT501-N",
+    "name": "Software Engineering",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CE506E-N",
+    "name": "Computer Graphics",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT506A-N",
+    "name": "Advanced Java Programming",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT506B-N",
+    "name": "Advanced Computer Architecture",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT506C-N",
+    "name": "Dot Net Technology",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT506D-N",
+    "name": "Optimization Techniques",
+    "semester": 5,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CE602-N",
+    "name": "Python Programming",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CE603-N",
+    "name": "Cryptography And Network Security",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT601-N",
+    "name": "Artificial Intelligence",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT606-N",
+    "name": "Project 1",
+    "semester": 6,
+    "l": 0,
+    "t": 0,
+    "p": 6,
+    "credits": 3,
+    "kind": "core"
+  },
+  {
+    "code": "CT607-N",
+    "name": "seminar",
+    "semester": 6,
+    "l": 0,
+    "t": 0,
+    "p": 2,
+    "credits": 1,
+    "kind": "core"
+  },
+  {
+    "code": "CT604A-N",
+    "name": "Android Programming",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT604B-N",
+    "name": "iOS Programming",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT604C-N",
+    "name": "Embedded Systems",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT604D-N",
+    "name": "Advanced Algorithms",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT604E-N",
+    "name": "Machine Learning",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CE605D-N",
+    "name": "Internet of Things",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CE605E-N",
+    "name": "Graph Theory",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CE605F-N",
+    "name": "Advanced Computer Network",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT605A-N",
+    "name": "Soft Computing",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT605B-N",
+    "name": "Information Theroy And Coding",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CT605C-N",
+    "name": "Advanced Operating System",
+    "semester": 6,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "elective"
+  },
+  {
+    "code": "CE701-N",
+    "name": "Compiler Design",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT702-N",
+    "name": "Cyber Security",
+    "semester": 7,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT705-N",
+    "name": "Project 2",
+    "semester": 7,
+    "l": 0,
+    "t": 0,
+    "p": 10,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CT703A-N",
+    "name": "High Performance Computing",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT703B-N",
+    "name": "Computational Number Theory",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT703C-N",
+    "name": "Natural Language Processing",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT703D-N",
+    "name": "BlockchainTechnology",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT704A-N",
+    "name": "Distributed Systems",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT704B-N",
+    "name": "Quantum Computing",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT704C-N",
+    "name": "Image Processing",
+    "semester": 7,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CE801-N",
+    "name": "Next Generation Networks",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "core"
+  },
+  {
+    "code": "CE802-N",
+    "name": "Big Data Analytics",
+    "semester": 8,
+    "l": 3,
+    "t": 0,
+    "p": 2,
+    "credits": 4,
+    "kind": "core"
+  },
+  {
+    "code": "CT804-N",
+    "name": "Internship Guideline",
+    "semester": 8,
+    "l": 0,
+    "t": 0,
+    "p": 4,
+    "credits": 2,
+    "kind": "core"
+  },
+  {
+    "code": "CT805-N",
+    "name": "Project 3",
+    "semester": 8,
+    "l": 0,
+    "t": 0,
+    "p": 16,
+    "credits": 8,
+    "kind": "core"
+  },
+  {
+    "code": "CE803D-N",
+    "name": "Web Data Management",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CE803E-N",
+    "name": "Parallel and Distributed Algorithms",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT803A-N",
+    "name": "Adhoc and Sensor Networks",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT803B-N",
+    "name": "Neural Network and Deep Learning final",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  },
+  {
+    "code": "CT803C-N",
+    "name": "Information Retrieval",
+    "semester": 8,
+    "l": 4,
+    "t": 0,
+    "p": 2,
+    "credits": 5,
+    "kind": "elective"
+  }
+]

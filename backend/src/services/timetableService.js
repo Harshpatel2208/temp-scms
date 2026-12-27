@@ -102,7 +102,7 @@ async function loadClass(c, deptId, semester) {
                FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id WHERE dv.dept_id=$1 AND dv.semester=$2 ORDER BY dv.name`, [deptId, semester]);
   const subs = await
     c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
-               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id WHERE s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
+               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
   const asg = await c.query('SELECT a.subject_id, a.division_id, a.professor_id, u.full_name FROM subject_division_professors a JOIN users u ON u.id=a.professor_id JOIN subjects s ON s.id=a.subject_id WHERE s.dept_id=$1 AND s.semester=$2', [deptId, semester]);
   const over = new Map(asg.rows.map((x) => [`${x.subject_id}|${x.division_id}`, { professorId: x.professor_id, professorName: x.full_name }]));
   /** Effective teacher of a subject in one division (division override, else the subject's default professor). */
@@ -152,7 +152,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     for (const s of subjects) {
       // Subjects retained for historical transcripts/elective catalogues can
       // have no current weekly load. They must not create a phantom lecture.
-      if (s.weekly <= 0) continue;
+      if (s.lectureHours <= 0 && s.labHours <= 0) continue;
       const teacher = teacherOf(s, d.id);
       if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no assigned professor, so its theory and practical sessions cannot be generated` }); continue; }
       const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
@@ -492,7 +492,7 @@ export async function bulkDivisions(c, { deptId, semesters, names, distribute = 
   if (!(await c.query('SELECT 1 FROM departments WHERE id=$1', [deptId])).rowCount) throw badRequest('Unknown department');
   let sems = semesters;
   if (!sems?.length) {
-    sems = (await c.query('SELECT DISTINCT semester FROM (SELECT semester FROM subjects WHERE dept_id=$1 AND weekly_periods > 0 UNION SELECT semester FROM student_profiles WHERE dept_id=$1) x ORDER BY 1', [deptId])).rows.map((x) => x.semester);
+    sems = (await c.query('SELECT DISTINCT semester FROM (SELECT semester FROM subjects WHERE dept_id=$1 AND archived_at IS NULL AND (lecture_hours > 0 OR lab_hours > 0) UNION SELECT semester FROM student_profiles WHERE dept_id=$1) x ORDER BY 1', [deptId])).rows.map((x) => x.semester);
     if (!sems.length) throw badRequest('This department has no subjects or students yet');
   }
   const summary = [];

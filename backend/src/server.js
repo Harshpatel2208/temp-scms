@@ -22,6 +22,25 @@ if (workers > 1 && cluster.isPrimary) {
   const { pool } = await import('./db.js');
   const { purgeIdempotencyKeys } = await import('./middleware/idempotency.js');
 
+  await pool.query(`ALTER TABLE subjects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='subjects'::regclass AND conname='subjects_lecture_hours_check' AND pg_get_constraintdef(oid) LIKE '%>= 1%') THEN
+        ALTER TABLE subjects DROP CONSTRAINT subjects_lecture_hours_check;
+        ALTER TABLE subjects ADD CONSTRAINT subjects_lecture_hours_check CHECK (lecture_hours >= 0);
+      END IF;
+    END $$;`);
+  await pool.query(`CREATE OR REPLACE VIEW subject_roster AS
+  SELECT s.id AS subject_id, sp.user_id AS student_id
+    FROM subjects s JOIN student_profiles sp ON sp.dept_id=s.dept_id AND sp.semester=s.semester
+    JOIN users u ON u.id=sp.user_id AND u.status='active' WHERE s.kind='core' AND s.archived_at IS NULL
+  UNION ALL
+  SELECT r.subject_id,r.student_id FROM registrations r JOIN users u ON u.id=r.student_id AND u.status='active'
+    JOIN subjects s ON s.id=r.subject_id WHERE r.status='registered' AND s.archived_at IS NULL;
+CREATE OR REPLACE VIEW subject_teachers AS
+  SELECT s.id AS subject_id,dv.id AS division_id,COALESCE(a.professor_id,s.professor_id) AS professor_id
+    FROM subjects s JOIN divisions dv ON dv.dept_id=s.dept_id AND dv.semester=s.semester
+    LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=dv.id
+    WHERE s.archived_at IS NULL AND COALESCE(a.professor_id,s.professor_id) IS NOT NULL;`);
   // Idempotent schema upgrade for deployments without an interactive SQL shell.
   await pool.query('ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS designation_before_hod varchar(60)');
   await pool.query(`CREATE TABLE IF NOT EXISTS professor_subject_expertise (

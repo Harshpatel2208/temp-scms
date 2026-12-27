@@ -33,7 +33,7 @@ r.get(
     if (role !== 'accountant') {
       const { rows } = await query(
         `SELECT s.code, s.name FROM subjects s
-          WHERE ($2::boolean OR s.professor_id=$3 OR EXISTS (SELECT 1 FROM subject_teachers st WHERE st.subject_id=s.id AND st.professor_id=$3) OR EXISTS (SELECT 1 FROM student_profiles sp WHERE sp.user_id=$3 AND sp.dept_id=s.dept_id AND sp.semester=s.semester))
+          WHERE s.archived_at IS NULL AND ($2::boolean OR s.professor_id=$3 OR EXISTS (SELECT 1 FROM subject_teachers st WHERE st.subject_id=s.id AND st.professor_id=$3) OR EXISTS (SELECT 1 FROM student_profiles sp WHERE sp.user_id=$3 AND sp.dept_id=s.dept_id AND sp.semester=s.semester))
             AND (lower(s.name) LIKE $1 ESCAPE '\\' OR lower(s.code) LIKE $1 ESCAPE '\\') ORDER BY s.code LIMIT 6`, [like, role === 'admin', id]);
       const to = { admin: '/admin/master', professor: '/professor/attendance', student: '/student/attendance' }[role];
       for (const s of rows) out.push({ type: 'subject', label: s.name, sub: s.code, to });
