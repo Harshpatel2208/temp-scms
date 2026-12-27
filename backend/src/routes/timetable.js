@@ -217,11 +217,12 @@ r.put('/divisions/:id/classroom', staff, validate({ params: idParam, body: stric
       if (roomId) {
         const clash = await c.query(`SELECT 1 FROM timetable_slots current
           JOIN timetable_slots other ON other.room_id=$2 AND other.weekday=current.weekday AND other.period=current.period AND other.id<>current.id
-          WHERE current.division_id=$1 AND current.session_type='theory' LIMIT 1`, [req.params.id, roomId]);
+          WHERE current.division_id=$1 AND current.session_type='theory' AND NOT EXISTS (SELECT 1 FROM subjects s JOIN elective_groups g ON g.id=s.group_id WHERE s.id=current.subject_id AND s.kind='elective' AND g.pick_count=1) LIMIT 1`, [req.params.id, roomId]);
         if (clash.rowCount) throw conflict('That classroom is already used by another division at one of this division’s timetable periods', 'ROOM_BUSY');
       }
       await c.query('UPDATE divisions SET fixed_classroom_id=$2 WHERE id=$1', [req.params.id, roomId]);
-      if (roomId) await c.query("UPDATE timetable_slots SET room_id=$2 WHERE division_id=$1 AND session_type='theory'", [req.params.id, roomId]);
+      await c.query(`UPDATE timetable_slots t SET room_id=$2, updated_at=now() WHERE t.division_id=$1 AND t.session_type='theory'
+        AND NOT EXISTS (SELECT 1 FROM subjects s JOIN elective_groups g ON g.id=s.group_id WHERE s.id=t.subject_id AND s.kind='elective' AND g.pick_count=1)`, [req.params.id, roomId]);
     });
     res.json({ ok: true });
   }));
@@ -317,7 +318,7 @@ r.get('/slots', staff, validate({ query: z.object({ divisionId: z.coerce.number(
   }));
 
 r.post('/generate', staff,
-  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), draftMoves: z.array(z.object({ index: z.number().int().min(0), weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20) }).strict()).max(500).optional() }) }),
+  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), draftRooms: z.array(z.object({ index:z.number().int().min(0), roomId:z.number().int().positive().nullable() }).strict()).max(500).optional(), draftMoves: z.array(z.object({ index: z.number().int().min(0), weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20) }).strict()).max(500).optional() }) }),
   manage(deptFromQueryOrBody),
   asyncHandler(async (req, res) => {
     const b = { ...req.body, seed: req.body.seed ?? 1 + Math.floor(Math.random() * 100000), userId: req.user.id };
@@ -359,6 +360,10 @@ r.post('/slots/:id/move', staff, validate({ params: idParam, body: strictObj({ w
       await blocks.movePractical(c, req.params.id, req.body, req.user.id)
       ?? await tt.moveSlot(c, { slotId: req.params.id, ...req.body, userId: req.user.id }));
     res.json(out);
+  }));
+r.put('/slots/:id/lab-room', staff, validate({ params: idParam, body: strictObj({roomId:z.number().int().positive().nullable()}) }),
+  manage((req)=>deptFromSlot(req.params.id)), asyncHandler(async(req,res)=>{
+    res.json(await withTransaction(c=>blocks.setLabRoom(c,req.params.id,req.body.roomId,req.user.id)));
   }));
 r.post('/slots/:id/lock', staff, validate({ params: idParam, body: strictObj({ locked: z.boolean() }) }), manage((req) => deptFromSlot(req.params.id)), asyncHandler(async (req, res) => {
   await withTransaction(c => blocks.updateBlockState(c, req.params.id, req.body.locked));

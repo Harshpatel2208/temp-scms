@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Check, AlertTriangle } from 'lucide-react';
 
 function issueType(item) {
@@ -9,7 +10,8 @@ function issueType(item) {
   return item.type === 'lab' ? 'Practical not placed' : 'No free slot';
 }
 
-export function PreviewAssistant({ preview, divisions, subjects, onDivision }) {
+export function PreviewAssistant({ preview, divisions, subjects, onDivision, onSubject }) {
+  const [expanded,setExpanded]=useState(null);
   const groups = new Map();
   for (const item of preview.unplaced || []) {
     const type = issueType(item);
@@ -36,11 +38,23 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision }) {
     {[...groups.values()].map(g => <div key={g.type} className="rounded-md border p-2">
       <p className="font-medium">{g.type}</p>
       <div className="mt-1 flex flex-wrap gap-1">{[...g.divisions].map(([id, periods]) =>
-        <button key={id} className="rounded bg-muted px-1.5 py-0.5 text-primary hover:underline" onClick={() => onDivision(id)}>
+        <button key={id} className="rounded bg-muted px-1.5 py-0.5 text-primary hover:underline" onClick={()=>{setExpanded(expanded===g.type+'|'+id?null:g.type+'|'+id);onDivision(id);}}>
           {divisions.find(d => d.id === id)?.name || id} · {periods}
         </button>)}</div>
+      {[...g.divisions.keys()].filter(id=>expanded===g.type+'|'+id).map(id=><div key={id} className="mt-2 space-y-1">
+        {(preview.unplaced||[]).filter(x=>x.divisionId===id && issueType(x)===g.type).map((x,i)=>{
+          const subject=subjects.find(s=>s.id===x.subjectId);
+          return <button key={i} className="block w-full rounded border px-2 py-1 text-left hover:bg-muted" onClick={()=>onSubject(id,x.subjectId)}>
+            {subject?.name||x.subjectCode} · {x.missing} missing
+          </button>;
+        })}
+      </div>)}
       <details className="mt-1 text-muted-foreground"><summary className="cursor-pointer">Subjects ({g.subjects.size})</summary>
-        <p className="mt-1">{[...g.subjects].join(' · ')}</p>
+        <div className="mt-1 space-y-1">{[...g.divisions.keys()].flatMap(id=>
+          [...new Set((preview.unplaced||[]).filter(x=>x.divisionId===id && issueType(x)===g.type).map(x=>x.subjectId))].map(subjectId=>
+            <button key={id+'|'+subjectId} className="block text-left text-primary hover:underline" onClick={()=>onSubject(id,subjectId)}>
+              {divisions.find(d=>d.id===id)?.name} · {subjects.find(s=>s.id===subjectId)?.name || subjectId}
+            </button>))}</div>
       </details>
     </div>)}
     {conflicts.map(([kind, items]) => <p key={kind} className="text-destructive">{labels[kind] || kind}: {items.length}</p>)}

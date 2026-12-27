@@ -44,6 +44,7 @@ async function validate(c, block, rows, config) {
   if (!teacher.rowCount) throw badRequest('Choose a professor who teaches this subject');
   const room = (await c.query('SELECT * FROM rooms WHERE id=$1', [block.roomId])).rows[0];
   if (room && !room.is_available) throw badRequest('This room is unavailable');
+  if (block.roomId && rows.some(s=>s.roomId===block.roomId && s.weekday===block.weekday && s.period>=block.period && s.period<block.period+(block.sessionType==='lab'?2:1))) throw conflict('This room is already booked', 'ROOM_BUSY');
   if (block.sessionType === 'lab' && room) {
     const mappings = (await c.query('SELECT subject_id FROM lab_subjects WHERE room_id=$1', [room.id])).rows;
     if ((subject.lab_type && room.room_type !== subject.lab_type) || (mappings.length && !mappings.some(x => x.subject_id === block.subjectId)))
@@ -85,7 +86,7 @@ async function insertBlock(c, block, original, userId) {
       (id,division_id,weekday,period,subject_id,professor_id,room_id,session_type,batch_key,session_id,locked,updated_by,batch_id)
       VALUES (COALESCE($1::bigint,nextval(pg_get_serial_sequence('timetable_slots','id'))),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [original[i]?.id ?? null, block.divisionId, block.weekday, block.period + i, block.subjectId, block.professorId,
-       null, block.sessionType, block.sessionType === 'lab' ? block.batchKey : null, sessionId, block.locked, userId,
+       block.roomId ?? null, block.sessionType, block.sessionType === 'lab' ? block.batchKey : null, sessionId, block.locked, userId,
        block.sessionType==='lab' ? block.batchId : null]);
     } catch (error) {
       if (error.constraint === 'slots_batch_identity' || error.constraint === 'slots_batch_id_shape') throw conflict('That practical batch does not match the selected division or subject', 'BATCH_NOT_CONFIGURED');
@@ -103,7 +104,7 @@ export async function editBlock(c, id, changes, userId) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { slot, group, rows } = await snapshot(c, id);
   const first = [...group].sort((a,b)=>a.period-b.period)[0];
-  const block = { ...first, ...changes, roomId: null };
+  const block = { ...first, ...changes };
   const rest = rows.filter(s => !group.some(g => g.id === s.id));
   const result = await validate(c, block, rest, await getConfig(c));
   enforce(result, changes.acknowledge);
@@ -191,4 +192,22 @@ export async function blockOptions(c, id, { weekday, period, sessionType, subjec
       roomId:s.roomId,label:`${s.deptCode} Sem ${s.semester} Div ${s.divisionName} · ${s.subjectCode}${s.sessionType==='lab' && s.batchKey ? ` · ${s.batchKey}` : ''}`
     }])).values()]
   };
+}
+export async function setLabRoom(c, id, roomId, userId) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+  const { slot, group, rows } = await snapshot(c, id);
+  if (slot.sessionType !== 'lab') throw badRequest('Choose a practical session');
+  if (group.some(s=>s.locked)) throw conflict('Unlock this session before changing its lab');
+  if (roomId != null) {
+    const room = (await c.query('SELECT * FROM rooms WHERE id=$1 AND is_available', [roomId])).rows[0];
+    const subject = (await c.query('SELECT lab_type FROM subjects WHERE id=$1', [slot.subjectId])).rows[0];
+    const mappings = (await c.query('SELECT subject_id FROM lab_subjects WHERE room_id=$1', [roomId])).rows;
+    if (!room || room.room_type==='CLASSROOM' || (subject?.lab_type && room.room_type!==subject.lab_type) ||
+      (mappings.length && !mappings.some(x=>x.subject_id===slot.subjectId))) throw badRequest('Choose a compatible available lab');
+    if (rows.some(s=>!group.some(g=>g.id===s.id) && s.roomId===roomId && group.some(g=>g.weekday===s.weekday && g.period===s.period)))
+      throw conflict('This lab is already booked at that time', 'ROOM_BUSY');
+  }
+  await c.query('UPDATE timetable_slots SET room_id=$2, updated_by=$3, updated_at=now() WHERE id=ANY($1::bigint[])',
+    [group.map(s=>s.id),roomId,userId]);
+  return {ok:true};
 }

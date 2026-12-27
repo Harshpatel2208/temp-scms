@@ -124,7 +124,7 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [] }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [] }) {
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
   const { divisions: all, subjects, teacherOf } = await loadClass(c, deptId, semester);
@@ -206,6 +206,33 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       throw badRequest('The selected period is outside working hours or faculty availability.');
     for (const x of group) { x.weekday = move.weekday; x.period += offset; }
   }
+  // Preserve configured division classrooms for theory; labs are selected per session.
+  for (const slot of result.slots) {
+    if (slot.sessionType !== 'lab' && !lessons.some(l=>l.subjectId===slot.subjectId && l.kind==='elective' && l.groupId!=null && l.pickCount===1))
+      slot.roomId = divisions.find(d=>d.id===slot.divisionId)?.fixedClassroomId ?? null;
+  }
+  for (const choice of draftRooms) {
+    const slot = result.slots[choice.index];
+    if (!slot || slot.sessionType !== 'lab') throw badRequest('Select a practical in this preview.');
+    const room = rooms.find(r=>r.id===choice.roomId);
+    const subject = subjects.find(s=>s.id===slot.subjectId);
+    if (choice.roomId != null && (!room || room.room_type==='CLASSROOM' ||
+      (subject?.labType && room.room_type!==subject.labType) ||
+      (room.subjectIds?.length && !room.subjectIds.includes(slot.subjectId))))
+      throw badRequest('Choose a compatible available lab.');
+    for (const s of result.slots.filter(s=>s.sessionId===slot.sessionId)) s.roomId=choice.roomId;
+  }
+  const roomConflicts = [];
+  const roomBookings = new Map();
+  for (const s of [...fixed,...result.slots]) {
+    if (s.roomId == null) continue;
+    const key = `${s.roomId}|${s.weekday}|${s.period}`;
+    const prior=roomBookings.get(key);
+    if (prior && (scopeIds.includes(s.divisionId) || scopeIds.includes(prior.divisionId)) &&
+      !(s.sessionId && s.sessionId===prior.sessionId))
+      roomConflicts.push({ first:prior, second:s });
+    roomBookings.set(key,s);
+  }
   const quotas = quotaReport(lessons.map(l => ({...l, count: l.count + lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab').length})), [...lockedHere, ...result.slots]);
   for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,theory:{required:u.missing,scheduled:0},
     labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
@@ -220,6 +247,11 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
   }));
   const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:true});
+  if (roomConflicts.length) {
+    report.conflicts.classroom.push(...roomConflicts);
+    report.hardCount += roomConflicts.length;
+    report.canApply = false;
+  }
   if (commit && (!report.canApply || result.unplaced.length || unplannable.length))
     throw new HttpError(409, 'Resolve mandatory requirements and hard conflicts before applying', {code:'TIMETABLE_INVALID',details:report});
   if (commit && (warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
@@ -275,7 +307,7 @@ export async function placeSlot(c, { divisionId, weekday, period, subjectId, roo
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { rows: dv } = await c.query('SELECT id, dept_id, semester, fixed_classroom_id FROM divisions WHERE id=$1', [divisionId]);
   if (!dv[0]) throw notFound('Division not found');
-  const assignedRoomId = null;
+  const assignedRoomId = dv[0].fixed_classroom_id ?? null;
   const { rows: sj } = await c.query(
     `SELECT s.id, s.dept_id, s.semester, s.timetable_exempt, COALESCE(a.professor_id, s.professor_id) AS professor_id FROM subjects s
        LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=$2 WHERE s.id=$1`, [subjectId, divisionId]);

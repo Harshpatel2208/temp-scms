@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
+import { ScheduleDetail } from '@/components/ScheduleDetail';
 import { PreviewAssistant } from '@/components/PreviewAssistant';
 import { TeachingAssignments } from './TeachingAssignments';
 import { FacultyDirectory } from './FacultyDirectory';
@@ -32,6 +33,8 @@ export default function TimetableManager() {
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [draftMoves, setDraftMoves] = useState([]);
+  const [draftRooms,setDraftRooms]=useState([]);
+  const [detail,setDetail]=useState(null);
   const [sel, setSel] = useState(null);
   const [adding, setAdding] = useState(null);
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
@@ -58,11 +61,11 @@ export default function TimetableManager() {
   };
 
   const gen = useMutation({
-    mutationFn: ({ commit, seed, moves = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, ...(seed && { seed }) }),
+    mutationFn: ({ commit, seed, moves = [], roomChoices = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, draftRooms:roomChoices, ...(seed && { seed }) }),
     onSuccess: (r, variables) => {
       setSel(null);
-      if (r.committed) { setPreview(null); setDraftMoves([]); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
-      else { setPreview(r); setDraftMoves(variables.moves || []); }
+      if (r.committed) { setPreview(null); setDraftMoves([]); setDraftRooms([]); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
+      else { setPreview(r); setDraftMoves(variables.moves || []); setDraftRooms(variables.roomChoices || []); }
     },
     onError: err,
   });
@@ -96,13 +99,13 @@ export default function TimetableManager() {
 
   const onCell = (weekday, period, slot) => {
     if (preview) {
-      if (slot) { if (!slot.locked && slot.draftIndex != null) setSel(slot); return; }
-      if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [...draftMoves, { index: sel.draftIndex, weekday, period }] });
+      if (slot) { if (sel?.draftIndex != null && !slot) return; setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
+      if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [...draftMoves, { index: sel.draftIndex, weekday, period }], roomChoices:draftRooms });
       return;
     }
-    if (!sel) { if (slot) setSel(slot); else setAdding({ weekday, period }); return; }
+    if (!sel) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); else setAdding({ weekday, period }); return; }
     if (slot && slot.id === sel.id) return setSel(null);
-    if (slot) return setSel(slot);
+    if (slot) return setDetail({divisionId:divId,subjectId:slot.subjectId,slot});
     move.mutate({ id: sel.id, weekday, period });
   };
 
@@ -135,11 +138,11 @@ export default function TimetableManager() {
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setPreview(null)}><X className="h-4 w-4" />Discard</Button>
+              <Button variant="outline" onClick={() => {setPreview(null);setDraftMoves([]);setDraftRooms([]);}}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
               <Button disabled={!preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
-                if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, acknowledge: warn });
+                if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, roomChoices:draftRooms, acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
           </CardContent></Card>
@@ -176,7 +179,7 @@ export default function TimetableManager() {
             <Card>
               <CardHeader><div><CardTitle className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" />Smart assistant</CardTitle><CardDescription>Rule-based review of this class</CardDescription></div></CardHeader>
               <CardContent className="space-y-2">
-                {preview ? <PreviewAssistant preview={preview} divisions={divisions} subjects={subjects.data || []} onDivision={id => { setDivId(id); setSel(null); }} /> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
+                {preview ? <PreviewAssistant preview={preview} divisions={divisions} subjects={subjects.data || []} onDivision={id => { setDivId(id); setSel(null); }} onSubject={(id,subjectId)=>setDetail({divisionId:id,subjectId})} /> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
                   <ul className="max-h-[420px] space-y-2 overflow-y-auto scroll-thin">
                     {sugg.data?.suggestions.slice(0, 40).map((s) => { const I = ICON[s.severity]; return (
                       <li key={s.id} className="rounded-lg border p-2.5 text-xs">
@@ -190,6 +193,13 @@ export default function TimetableManager() {
         </div>
       </>)}
 
+      {detail && cls && divisions.find(d=>d.id===detail.divisionId) && <ScheduleDetail
+        key={detail.divisionId+'|'+detail.subjectId+'|'+(detail.slot?.draftIndex ?? detail.slot?.id ?? '')}
+        cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview}
+        onClose={()=>setDetail(null)} onChanged={()=>{setPreview(null);setDraftMoves([]);setDraftRooms([]);}}
+        onMove={()=>{setSel(detail.slot);setDetail(null);}}
+        onDraftRoom={(index,roomId)=>{const choices=[...draftRooms.filter(x=>x.index!==index),{index,roomId}];
+          return gen.mutateAsync({commit:false,seed:preview.seed,moves:draftMoves,roomChoices:choices});}} />}
       <Dialog open={!!adding} onClose={() => setAdding(null)} title="Add a lecture" description={adding && `${WEEKDAYS[adding.weekday]} · period ${adding.period}`}
         footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId })}>Add</Button></>}>
         <div className="space-y-4">
