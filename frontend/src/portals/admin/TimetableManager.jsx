@@ -12,6 +12,9 @@ import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
 import { TeachingAssignments } from './TeachingAssignments';
+import { FacultyDirectory } from './FacultyDirectory';
+import { useAuth } from '@/context/AuthContext';
+import { useSearchParams } from 'react-router-dom';
 import { ValidationReport } from '@/components/ValidationReport';
 import { cn, WEEKDAYS } from '@/lib/utils';
 
@@ -21,9 +24,11 @@ const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-pri
 /** Used by the admin and by professors the admin has given permission. The server enforces the scope. */
 export default function TimetableManager() {
   const toast = useToast(); const qc = useQueryClient();
+  const { user } = useAuth(); const [params] = useSearchParams();
   const classes = useQuery({ queryKey: ['tt', 'classes'], queryFn: () => api.get('/timetable/classes'), retry: false });
   const [clsKey, setClsKey] = useState('');
-  const [tab, setTab] = useState('schedule');
+  const [tab, setTab] = useState(() => params.get('tab') === 'teachers' ? 'teachers' : 'schedule');
+  const [assignmentView, setAssignmentView] = useState(false);
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [draftMoves, setDraftMoves] = useState([]);
@@ -96,7 +101,10 @@ export default function TimetableManager() {
         </>} />
 
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'schedule', label: 'Timetable', icon: Wand2 }, { value: 'teachers', label: 'Who teaches what', icon: Users }]} />
-      {tab === 'teachers' ? <TeachingAssignments cls={cls} /> : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
+      {tab === 'teachers' ? (user?.role === 'admin' ? <div className="space-y-3">
+        <Button variant="outline" onClick={() => setAssignmentView(v => !v)}>{assignmentView ? 'Show faculty directory' : 'Edit division assignments'}</Button>
+        {assignmentView ? <TeachingAssignments cls={cls} /> : <FacultyDirectory />}
+      </div> : <TeachingAssignments cls={cls} />) : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>

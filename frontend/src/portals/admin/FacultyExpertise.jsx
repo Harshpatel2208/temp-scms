@@ -9,19 +9,19 @@ export function FacultyExpertise({ teacher }) {
   const qc = useQueryClient(); const toast = useToast();
   const saved = useQuery({ queryKey: ['faculty-expertise', teacher.id], queryFn: () => api.get(`/admin/teachers/${teacher.id}/expertise`) });
   const subjects = useQuery({ queryKey: ['admin', 'subjects'], queryFn: () => api.get('/admin/subjects') });
-  const [selected, setSelected] = useState([]); const [search, setSearch] = useState(''); const [all, setAll] = useState(false);
+  const [selected, setSelected] = useState([]); const [search, setSearch] = useState(''); const [all, setAll] = useState(true);
   useEffect(() => { if (saved.data) setSelected(saved.data); }, [saved.data]);
   const save = useMutation({ mutationFn: () => api.put(`/admin/teachers/${teacher.id}/expertise`, { subjectIds: selected }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['faculty-expertise', teacher.id] }); qc.invalidateQueries({ queryKey: ['tt', 'assignments'] }); toast.success('Subject expertise saved'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['faculty-expertise', teacher.id] }); qc.invalidateQueries({ queryKey: ['admin', 'teachers'] }); qc.invalidateQueries({ queryKey: ['tt', 'assignments'] }); toast.success('Subject expertise saved'); },
     onError: e => toast.error(e.message) });
   const shown = (subjects.data || []).filter(s => (all || s.dept_code === teacher.dept_code || selected.includes(s.id)) && `${s.name} ${s.code}`.toLowerCase().includes(search.toLowerCase()));
   return <section className="space-y-2 border-t pt-4">
     <h3 className="text-sm font-semibold">Subjects this faculty can teach</h3>
     <p className="text-xs text-muted-foreground">Select all subjects they know. Timetable suggestions use these selections.</p>
     <Input placeholder="Find subject or code…" value={search} onChange={e => setSearch(e.target.value)} />
-    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />Show other departments</label>
+    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />Show all departments</label>
     {saved.error || subjects.error ? <p className="text-destructive">Could not load subjects.</p> : saved.isLoading || subjects.isLoading ? <p>Loading…</p> :
-      <div className="max-h-48 space-y-1 overflow-y-auto rounded border p-2">{shown.map(s => <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(s.id)} onChange={e => setSelected(v => e.target.checked ? [...v, s.id] : v.filter(id => id !== s.id))} />{s.name} · {s.code} · S{s.semester}</label>)}{!shown.length && <p className="text-xs">No matching subjects.</p>}</div>}
+      <div className="max-h-48 space-y-1 overflow-y-auto rounded border p-2">{shown.map(s => <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(s.id)} onChange={e => { const checked = e.target.checked; setSelected(v => checked ? [...v, s.id] : v.filter(id => id !== s.id)); }} />{s.dept_code} · {s.name} · {s.code} · S{s.semester}</label>)}{!shown.length && <p className="text-xs">No matching subjects.</p>}</div>}
     <Button size="sm" onClick={() => save.mutate()} loading={save.isPending} disabled={!saved.data}>Save expertise ({selected.length})</Button>
   </section>;
 }
