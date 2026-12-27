@@ -4,7 +4,7 @@ import { balancedBatches } from './timetableHours.js';
 import { alternative, divisionConflict, lessonLookup } from './electiveScheduling.js';
 
 // Schedule mutually exclusive options together where faculty and rooms permit.
-function scheduleOptions({ lessons, occupied, classrooms, divisions, config, availability, periods, lookup }) {
+function scheduleOptions({ lessons, occupied, classrooms, divisions, config, availability, periods, lookup, facultyOnly }) {
   const groups = new Map();
   for (const l of lessons) {
     const key = `${l.divisionId}|${l.groupId}`;
@@ -29,8 +29,8 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
           const home = divisions.find(d => d.id === l.divisionId)?.fixedClassroomId;
           const rooms = classrooms.filter(r => !usedRoom.has(r.id) && r.capacity >= l.size);
           rooms.sort((a,b) => Number(b.id === home)-Number(a.id === home) || a.capacity-b.capacity);
-          if (!rooms.length) continue;
-          const roomId = rooms[0].id;
+          if (!facultyOnly && !rooms.length) continue;
+          const roomId = facultyOnly ? null : rooms[0].id;
           chosen.push({divisionId:l.divisionId, subjectId:l.subjectId, professorId:l.professorId,
             weekday:day, period:p.period, roomId, sessionType:'theory'});
           usedProf.add(l.professorId); usedRoom.add(roomId);
@@ -56,14 +56,14 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
         remaining.get(key).missing++;
       }
       for (const l of remaining.values()) unplaced.push({divisionId:l.divisionId, subjectId:l.subjectId,
-        professorId:l.professorId, missing:l.missing, reason:'No free faculty and suitable classroom for this elective option'});
+        professorId:l.professorId, missing:l.missing, reason:facultyOnly ? 'No free faculty or division slot for this elective option' : 'No free faculty and suitable classroom for this elective option'});
     }
   }
   return {slots, unplaced};
 }
 
 /** Schedule practicals in consecutive period pairs, then fill remaining periods with theory. */
-export function generatePracticalTimetable({ divisions, lessons, theoryLessons = lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1 }) {
+export function generatePracticalTimetable({ divisions, lessons, theoryLessons = lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1, facultyOnly = false }) {
   const periods = buildPeriods(config);
   const slots = [];
   const occupied = [...fixed];
@@ -134,7 +134,7 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
         const labs = rooms.filter(r => r.room_type && r.room_type !== 'CLASSROOM' && (!t.labType || r.room_type === t.labType)
           && (!r.subjectIds?.length || r.subjectIds.includes(t.subjectId)) && !inTime.some(s => s.roomId === r.id));
         labs.sort((a,b) => Number(a.capacity < t.batchSize)-Number(b.capacity < t.batchSize) || Math.abs(a.capacity-t.batchSize)-Math.abs(b.capacity-t.batchSize));
-        if (!labs.length) { reasons.noCompatibleLab=true; blockedAt.push({day,period:pair[0].period,why:'no compatible lab available'}); continue; }
+        if (!facultyOnly && !labs.length) { reasons.noCompatibleLab=true; blockedAt.push({day,period:pair[0].period,why:'no compatible lab available'}); continue; }
         const overlap = grouped ? inTime.filter(s=>alternative(t,s,lookup)).length : 0;
         const dayWindows = windows.get(day) || new Set();
         const windowCount = dayWindows.size + Number(!dayWindows.has(pair[0].period));
@@ -143,7 +143,7 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
         // Prefer one lab per student batch per day, then fewer windows for the division.
         // Both are preferences, so a second lab remains possible when needed.
         const score = batchCount * 1000000 + windowCount * 1000 - overlap * 10 + config.workingDays.indexOf(day) * 0.01 + pair[0].period * 0.001;
-        if (!chosen || score < chosen.score) chosen = { day, period: pair[0].period, room: labs[0], score };
+        if (!chosen || score < chosen.score) chosen = { day, period: pair[0].period, room: facultyOnly ? null : labs[0], score };
       }
     }
     if (!chosen) {
@@ -161,16 +161,16 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
     }
     const sessionId = randomUUID();
     for (const period of [chosen.period,chosen.period+1]) {
-      const s = {divisionId:t.divisionId,subjectId:t.subjectId,professorId:t.professorId,weekday:chosen.day,period,roomId:chosen.room.id,sessionType:'lab',batchKey:t.batchKey,sessionId,capacityWarning:chosen.room.capacity<t.batchSize};
+      const s = {divisionId:t.divisionId,subjectId:t.subjectId,professorId:t.professorId,weekday:chosen.day,period,roomId:chosen.room?.id ?? null,sessionType:'lab',batchKey:t.batchKey,sessionId,capacityWarning:!!chosen.room && chosen.room.capacity<t.batchSize};
       slots.push(s); occupied.push(s);
     }
   }
   const classrooms = rooms.filter(r=>!r.room_type || r.room_type==='CLASSROOM');
   const options = theoryLessons.filter(l=>l.kind==='elective' && l.groupId != null && l.pickCount===1);
   const regular = theoryLessons.filter(l=>!(l.kind==='elective' && l.groupId != null && l.pickCount===1));
-  const parallel = scheduleOptions({lessons:options, occupied, classrooms, divisions, config, availability, periods, lookup});
-  const theory = classrooms.length
-    ? generateTimetable({divisions,lessons:regular.map(l=>({...l,count:l.count || 0})),config,availability,fixed:occupied,rooms:classrooms,seed})
+  const parallel = scheduleOptions({lessons:options, occupied, classrooms, divisions, config, availability, periods, lookup, facultyOnly});
+  const theory = facultyOnly || classrooms.length
+    ? generateTimetable({divisions:facultyOnly ? divisions.map(d=>({...d,fixedClassroomId:null})) : divisions,lessons:regular.map(l=>({...l,count:l.count || 0})),config,availability,fixed:occupied,rooms:facultyOnly ? [] : classrooms,seed})
     : {slots:[],cost:0,unplaced:regular.filter(l=>l.count>0).map(l=>({divisionId:l.divisionId,subjectId:l.subjectId,missing:l.count,reason:'No available classroom'}))};
   return {slots:[...slots,...parallel.slots,...theory.slots.map(s=>({...s,sessionType:'theory'}))],unplaced:[...missing,...parallel.unplaced,...theory.unplaced],cost:theory.cost};
 }

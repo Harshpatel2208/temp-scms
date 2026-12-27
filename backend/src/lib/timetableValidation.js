@@ -1,6 +1,6 @@
 import { divisionConflict, lessonLookup } from './electiveScheduling.js';
 /** Build a preview report from the same slots that will be published. */
-export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms, lessons, workloadWarnings = [] }) {
+export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms, lessons, workloadWarnings = [], ignoreRooms = false }) {
   const scope = new Set(scopeIds);
   const lookup = lessonLookup(lessons);
   const roomById = new Map(rooms.map(r=>[r.id,r]));
@@ -30,8 +30,8 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
     if (scope.has(a.divisionId)) {
       const home=divisionById.get(a.divisionId)?.fixedClassroomId;
       const l = lookup(a.divisionId,a.subjectId);
-      if (a.sessionType!=='lab' && home && a.roomId!==home && !(l?.kind==='elective' && l.groupId != null && l.pickCount===1)) fixedViolations.push(detail(a));
-      if (a.sessionType==='lab' && !seenSessions.has(a.sessionId || i)) {
+      if (!ignoreRooms && a.sessionType!=='lab' && home && a.roomId!==home && !(l?.kind==='elective' && l.groupId != null && l.pickCount===1)) fixedViolations.push(detail(a));
+      if (!ignoreRooms && a.sessionType==='lab' && !seenSessions.has(a.sessionId || i)) {
         seenSessions.add(a.sessionId || i);
         const l=lessons.find(x=>x.divisionId===a.divisionId && x.subjectId===a.subjectId);
         const room=roomById.get(a.roomId);
@@ -45,7 +45,7 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
       if ((!scope.has(a.divisionId) && !scope.has(b.divisionId)) || a.weekday!==b.weekday || a.period!==b.period) continue;
       const pair={first:detail(a),second:detail(b)};
       if (a.professorId && a.professorId===b.professorId) conflicts.professor.push(pair);
-      if (a.roomId && a.roomId===b.roomId) {
+      if (!ignoreRooms && a.roomId && a.roomId===b.roomId) {
         const category=roomById.get(a.roomId)?.room_type;
         conflicts[category && category!=='CLASSROOM' ? 'laboratory' : 'classroom'].push(pair);
       }

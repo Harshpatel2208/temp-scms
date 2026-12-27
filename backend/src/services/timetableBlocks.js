@@ -59,7 +59,7 @@ async function validate(c, block, rows, config) {
     FROM subjects s LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.dept_id=$1 AND s.semester=$2`,
     [subject.dept_id,subject.semester])).rows;
   const lookup = lessonLookup(groupSubjects.map(s=>({...s,subjectId:s.id,divisionId:block.divisionId})));
-  const result = checkBlock({ block, slots: rows, config, room, batchSize, limit,
+  const result = checkBlock({ block, slots: rows, config, room, batchSize, limit, ignoreRooms: true,
     divisionOverlap:(a,b)=>divisionConflict(a,b,lookup) });
   if (result.warnings.some(w=>w.code==='WORKLOAD')) {
     const sessionId = block.sessionType === 'lab' ? (block.sessionId || 'proposed-block') : null;
@@ -85,7 +85,7 @@ async function insertBlock(c, block, original, userId) {
       (id,division_id,weekday,period,subject_id,professor_id,room_id,session_type,batch_key,session_id,locked,updated_by,batch_id)
       VALUES (COALESCE($1::bigint,nextval(pg_get_serial_sequence('timetable_slots','id'))),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [original[i]?.id ?? null, block.divisionId, block.weekday, block.period + i, block.subjectId, block.professorId,
-       block.roomId, block.sessionType, block.sessionType === 'lab' ? block.batchKey : null, sessionId, block.locked, userId,
+       null, block.sessionType, block.sessionType === 'lab' ? block.batchKey : null, sessionId, block.locked, userId,
        block.sessionType==='lab' ? block.batchId : null]);
     } catch (error) {
       if (error.constraint === 'slots_batch_identity' || error.constraint === 'slots_batch_id_shape') throw conflict('That practical batch does not match the selected division or subject', 'BATCH_NOT_CONFIGURED');
@@ -103,7 +103,7 @@ export async function editBlock(c, id, changes, userId) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { slot, group, rows } = await snapshot(c, id);
   const first = [...group].sort((a,b)=>a.period-b.period)[0];
-  const block = { ...first, ...changes };
+  const block = { ...first, ...changes, roomId: null };
   const rest = rows.filter(s => !group.some(g => g.id === s.id));
   const result = await validate(c, block, rest, await getConfig(c));
   enforce(result, changes.acknowledge);

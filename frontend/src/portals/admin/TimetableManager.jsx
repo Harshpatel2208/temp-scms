@@ -114,7 +114,7 @@ export default function TimetableManager() {
 
   return (
     <>
-      <PageHeader title="Timetable manager" description="Generate a conflict-free timetable per division, then fine-tune it. Every division gets its own."
+      <PageHeader title="Timetable manager" description="Schedule subjects and faculty per division. Room assignments are skipped."
         actions={<>
           <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
           <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>
@@ -150,7 +150,7 @@ export default function TimetableManager() {
             {!grid ? <Skeleton className="h-96" /> : (
               <TimetableGrid periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
                 empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
-                cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
+                cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}
             <p className="text-xs text-muted-foreground">{preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
           </div>
@@ -164,7 +164,7 @@ export default function TimetableManager() {
                     <Button size="sm" variant="outline" onClick={() => confirm('Remove this lecture from the timetable?') && del.mutate(sel.id)}><Trash2 className="h-3.5 w-3.5 text-destructive" />Remove</Button>
                   </div>
                   <p className="flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-accent" />Best alternative slots</p>
-                  {alts.isLoading ? <Skeleton className="h-16" /> : !alts.data?.length ? <p className="text-xs text-muted-foreground">No free slot works for the division, professor and a room.</p> : (
+                  {alts.isLoading ? <Skeleton className="h-16" /> : !alts.data?.length ? <p className="text-xs text-muted-foreground">No free slot works for the division and professor.</p> : (
                     <ul className="space-y-1.5">{alts.data.map((a) => (
                       <li key={`${a.weekday}-${a.period}`} className="flex items-center justify-between gap-2 rounded-md border p-2 text-xs">
                         <div><p className="font-medium">{WEEKDAYS[a.weekday]} {a.start}–{a.end}</p><p className="text-muted-foreground">{a.reasons.join(' · ') || 'valid slot'}</p></div>
@@ -191,11 +191,11 @@ export default function TimetableManager() {
       </>)}
 
       <Dialog open={!!adding} onClose={() => setAdding(null)} title="Add a lecture" description={adding && `${WEEKDAYS[adding.weekday]} · period ${adding.period}`}
-        footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId, roomId: addForm.roomId ? +addForm.roomId : null })}>Add</Button></>}>
+        footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId })}>Add</Button></>}>
         <div className="space-y-4">
           <Field label="Subject"><Select value={addForm.subjectId} onChange={(e) => setAddForm({ ...addForm, subjectId: e.target.value })}><option value="">Select…</option>{(subjects.data || []).map((s) => { const have = slots.filter((x) => x.subjectId === s.id).length; const t = s.teachers?.find((x) => x.divisionId === divId); return <option key={s.id} value={s.id} disabled={!t}>{s.code} · {s.name} — {t?.professorName || 'no professor for this division'} ({have}/{s.weekly})</option>; })}</Select></Field>
           <Field label="Room (optional)"><Select value={addForm.roomId} onChange={(e) => setAddForm({ ...addForm, roomId: e.target.value })}><option value="">No room</option>{(rooms.data || []).map((r) => <option key={r.id} value={r.id}>{r.name} · {r.capacity} seats</option>)}</Select></Field>
-          <p className="text-xs text-muted-foreground">The server rejects clashes (professor, division, room) and warns if the professor is outside their availability.</p>
+          <p className="text-xs text-muted-foreground">The server checks professor and division clashes. Rooms are not assigned in this timetable.</p>
         </div>
       </Dialog>
     </>

@@ -54,3 +54,17 @@ test('spread each student batch across days even when division batches run in pa
     assert.equal(new Set(sessions.values()).size,3);
   }
 });
+
+
+test('faculty-only scheduling ignores rooms and respects other semesters faculty bookings', () => {
+  const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
+  const fixed=[{divisionId:99,subjectId:9,professorId:'p',weekday:1,period:1,roomId:77}];
+  const lessons=[{divisionId:1,divisionName:'A',semester:3,subjectId:1,professorId:'p',count:3,labHours:2,size:60}];
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60,fixedClassroomId:77}],
+    lessons,config,fixed,rooms:[],facultyOnly:true});
+  assert.equal(r.unplaced.length,0);
+  assert.ok(r.slots.every(s=>s.roomId===null));
+  assert.ok(r.slots.every(s=>!(s.weekday===1 && s.period===1)));
+  const times=r.slots.map(s=>`${s.weekday}|${s.period}`);
+  assert.equal(new Set(times).size,times.length);
+});

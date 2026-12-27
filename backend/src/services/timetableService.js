@@ -174,7 +174,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       throw conflict('Locked lectures do not match the theory faculty allocation. Review the locked slots.');
     return remaining;
   });
-  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed });
+  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed, facultyOnly:true });
   const electiveIds=subjects.filter(s=>s.kind==='elective' && s.labHours>0).map(s=>s.id);
   const practicalRows=(await c.query(`SELECT b.id,b.division_id AS "divisionId",b.subject_id AS "subjectId",b.batch_number AS "batchNumber",d.semester,d.name AS "divisionName"
       FROM practical_batches b LEFT JOIN divisions d ON d.id=b.division_id
@@ -219,7 +219,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     divisionName:divisionById.get(x.divisionId)?.name, professorName:professorById.get(x.professorId),
     roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
   }));
-  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings});
+  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:true});
   if (commit && (!report.canApply || result.unplaced.length || unplannable.length))
     throw new HttpError(409, 'Resolve mandatory requirements and hard conflicts before applying', {code:'TIMETABLE_INVALID',details:report});
   if (commit && (warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
@@ -275,7 +275,7 @@ export async function placeSlot(c, { divisionId, weekday, period, subjectId, roo
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { rows: dv } = await c.query('SELECT id, dept_id, semester, fixed_classroom_id FROM divisions WHERE id=$1', [divisionId]);
   if (!dv[0]) throw notFound('Division not found');
-  const assignedRoomId = roomId ?? dv[0].fixed_classroom_id ?? null;
+  const assignedRoomId = null;
   const { rows: sj } = await c.query(
     `SELECT s.id, s.dept_id, s.semester, s.timetable_exempt, COALESCE(a.professor_id, s.professor_id) AS professor_id FROM subjects s
        LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=$2 WHERE s.id=$1`, [subjectId, divisionId]);
@@ -314,7 +314,7 @@ export async function placeSlot(c, { divisionId, weekday, period, subjectId, roo
 export async function moveSlot(c, { slotId, weekday, period, roomId, force, userId }) {
   const { rows } = await c.query('SELECT division_id, subject_id, room_id, locked FROM timetable_slots WHERE id=$1', [slotId]);
   if (!rows[0]) throw notFound('Slot not found');
-  return placeSlot(c, { divisionId: rows[0].division_id, weekday, period, subjectId: rows[0].subject_id, roomId: roomId === undefined ? rows[0].room_id : roomId, locked: rows[0].locked, force, userId, slotId });
+  return placeSlot(c, { divisionId: rows[0].division_id, weekday, period, subjectId: rows[0].subject_id, roomId: null, locked: rows[0].locked, force, userId, slotId });
 }
 
 /* ------------------------------ analysis ---------------------------------- */
