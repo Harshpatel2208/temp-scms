@@ -390,14 +390,21 @@ export async function getAssignments(c, deptId, semester) {
     divisions: divisions.map((d) => ({ id: d.id, name: d.name, students: d.size, mentorId: d.mentorId ?? null, mentorName: d.mentorName ?? null })),
     subjects: subjects.map((s) => ({
       id: s.id, code: s.code, name: s.name, credits: Number(s.credits), weekly: s.weekly,
-      lectureHours: s.lectureHours, labHours: s.labHours, labType: s.labType,
+      lectureHours: s.lectureHours, labHours: s.labHours, labType: s.labType, batchCount: s.batchCount,
       teachers: divisions.map((d) => { const t = teacherOf(s, d.id); return { divisionId: d.id, professorId: t?.professorId ?? null, professorName: t?.professorName ?? null, overridden: over.has(`${s.id}|${d.id}`) }; }),
     })),
   };
 }
 export async function listProfessors(c, deptId) {
   const { rows } = await c.query(
-    `SELECT u.id, u.full_name AS name, d.code AS "deptCode", pp.weekly_workload_hours AS "weeklyWorkloadHours", (pp.dept_id = $1) AS "sameDept" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id
+    `SELECT u.id, u.full_name AS name, d.code AS "deptCode", pp.weekly_workload_hours AS "weeklyWorkloadHours", (pp.dept_id = $1) AS "sameDept",
+       ARRAY(SELECT DISTINCT lower(trim(s.name)) FROM subjects s WHERE s.professor_id=u.id OR EXISTS
+         (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=s.id AND a.professor_id=u.id)) AS "subjectNames",
+       COALESCE((SELECT sum(COALESCE(s.lecture_hours,s.weekly_periods) + COALESCE(s.lab_hours,0) * COALESCE(s.practical_batch_count,1))
+         FROM subjects s JOIN divisions dv ON dv.dept_id=s.dept_id AND dv.semester=s.semester
+         LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=dv.id
+         WHERE COALESCE(a.professor_id,s.professor_id)=u.id),0)::int AS "plannedHours"
+      FROM users u JOIN professor_profiles pp ON pp.user_id=u.id JOIN departments d ON d.id=pp.dept_id
       WHERE u.status='active' ORDER BY (pp.dept_id = $1) DESC, d.code, u.full_name`, [deptId]);
   return rows;
 }
