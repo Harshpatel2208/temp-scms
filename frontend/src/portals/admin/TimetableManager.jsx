@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
+import { PreviewAssistant } from '@/components/PreviewAssistant';
 import { TeachingAssignments } from './TeachingAssignments';
 import { FacultyDirectory } from './FacultyDirectory';
 import { useAuth } from '@/context/AuthContext';
@@ -175,7 +176,7 @@ export default function TimetableManager() {
             <Card>
               <CardHeader><div><CardTitle className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" />Smart assistant</CardTitle><CardDescription>Rule-based review of this class</CardDescription></div></CardHeader>
               <CardContent className="space-y-2">
-                {preview ? <p className="text-xs text-muted-foreground">Apply the preview to get suggestions.</p> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
+                {preview ? <PreviewAssistant preview={preview} divisions={divisions} subjects={subjects.data || []} onDivision={id => { setDivId(id); setSel(null); }} /> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
                   <ul className="max-h-[420px] space-y-2 overflow-y-auto scroll-thin">
                     {sugg.data?.suggestions.slice(0, 40).map((s) => { const I = ICON[s.severity]; return (
                       <li key={s.id} className="rounded-lg border p-2.5 text-xs">
