@@ -12,6 +12,7 @@ import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
 import { TimetableGrid } from '@/components/TimetableGrid';
 import { TeachingAssignments } from './TeachingAssignments';
+import { ValidationReport } from '@/components/ValidationReport';
 import { cn, WEEKDAYS } from '@/lib/utils';
 
 const ICON = { high: AlertTriangle, medium: Lightbulb, info: Info };
@@ -25,6 +26,7 @@ export default function TimetableManager() {
   const [tab, setTab] = useState('schedule');
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [draftMoves, setDraftMoves] = useState([]);
   const [sel, setSel] = useState(null);
   const [adding, setAdding] = useState(null);
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
@@ -37,7 +39,7 @@ export default function TimetableManager() {
   const subjects = useQuery({ queryKey: ['tt', 'subjects', clsKey], queryFn: () => api.get('/timetable/subjects', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls });
   const rooms = useQuery({ queryKey: ['tt', 'rooms'], queryFn: () => api.get('/timetable/rooms') });
   const sugg = useQuery({ queryKey: ['tt', 'sugg', clsKey, saved.dataUpdatedAt], queryFn: () => api.get('/timetable/suggestions', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls && !preview });
-  const alts = useQuery({ queryKey: ['tt', 'alts', sel?.id], queryFn: () => api.get(`/timetable/slots/${sel.id}/alternatives`), enabled: !!sel?.id });
+  const alts = useQuery({ queryKey: ['tt', 'alts', sel?.id], queryFn: () => api.get(`/timetable/slots/${sel.id}/alternatives`), enabled: !!sel?.id && !preview });
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ['tt'] }); };
   const err = (e) => toast.error(e.message, e.code === 'VALIDATION' ? e.details?.map((d) => d.message).join(' · ') : undefined);
@@ -51,10 +53,11 @@ export default function TimetableManager() {
   };
 
   const gen = useMutation({
-    mutationFn: ({ commit, seed }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, ...(seed && { seed }) }),
-    onSuccess: (r) => {
-      if (r.committed) { setPreview(null); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
-      else setPreview(r);
+    mutationFn: ({ commit, seed, moves = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, ...(seed && { seed }) }),
+    onSuccess: (r, variables) => {
+      setSel(null);
+      if (r.committed) { setPreview(null); setDraftMoves([]); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
+      else { setPreview(r); setDraftMoves(variables.moves || []); }
     },
     onError: err,
   });
@@ -67,7 +70,11 @@ export default function TimetableManager() {
   const grid = saved.data;
 
   const onCell = (weekday, period, slot) => {
-    if (preview) return;
+    if (preview) {
+      if (slot) { if (!slot.locked && slot.draftIndex != null) setSel(slot); return; }
+      if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [...draftMoves, { index: sel.draftIndex, weekday, period }] });
+      return;
+    }
     if (!sel) { if (slot) setSel(slot); else setAdding({ weekday, period }); return; }
     if (slot && slot.id === sel.id) return setSel(null);
     if (slot) return setSel(slot);
@@ -102,9 +109,13 @@ export default function TimetableManager() {
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setPreview(null)}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
-              <Button onClick={() => gen.mutate({ commit: true, seed: preview.seed })} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
+              <Button disabled={!preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
+                const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
+                if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, acknowledge: warn });
+              }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
             {preview.unplaced.length > 0 && <ul className="w-full space-y-1 text-xs text-destructive">{preview.unplaced.map((u, i) => <li key={i}>• {cls.divisions.find((d) => d.id === u.divisionId)?.name ? `Division ${cls.divisions.find((d) => d.id === u.divisionId).name}` : ''}: {subjects.data?.find((s) => s.id === u.subjectId)?.name} — {u.missing} lecture(s) missing. {u.reason}</li>)}</ul>}
+            {preview.report && !preview.report.canApply && <ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} />}
           </CardContent></Card>
         )}
 
@@ -115,7 +126,7 @@ export default function TimetableManager() {
                 empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
             )}
-            <p className="text-xs text-muted-foreground">{preview ? 'Dashed cells are a preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
+            <p className="text-xs text-muted-foreground">{preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
           </div>
 
           <div className="space-y-4">

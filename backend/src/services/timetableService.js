@@ -8,7 +8,7 @@ import { evaluateWorkload } from './workloadService.js';
 import { HttpError, badRequest, forbidden, notFound, conflict } from '../utils.js';
 import {
   DEFAULT_CONFIG, buildPeriods, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, suggestMoves,
-  previewAvailabilityImpact, toMin,
+  previewAvailabilityImpact, toMin, isAvailable,
 } from '../lib/timetable.js';
 
 /* -------------------------------- config ---------------------------------- */
@@ -124,7 +124,7 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [] }) {
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
   const { divisions: all, subjects, teacherOf } = await loadClass(c, deptId, semester);
@@ -175,6 +175,16 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     if(!batchId) throw conflict(`Configured practical batch ${x.batchKey} is missing for subject ${x.subjectId}; refresh practical batches before generating`, 'BATCH_NOT_CONFIGURED');
     return {...x,batchId};
   });
+  const periods = buildPeriods(cfg);
+  for (const move of draftMoves) {
+    const slot = result.slots[move.index];
+    if (!slot) throw badRequest('Unknown preview slot. Generate a new preview.');
+    const group = slot.sessionType === 'lab' && slot.sessionId ? result.slots.filter(x => x.sessionId === slot.sessionId) : [slot];
+    const offset = move.period - Math.min(...group.map(x => x.period));
+    if (!cfg.workingDays.includes(move.weekday) || group.some(x => !periods.some(p => p.period === x.period + offset && isAvailable(availability, x.professorId, move.weekday, p))))
+      throw badRequest('The selected period is outside working hours or faculty availability.');
+    for (const x of group) { x.weekday = move.weekday; x.period += offset; }
+  }
   const quotas = quotaReport(lessons.map(l => ({...l, count: l.count + lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab').length})), [...lockedHere, ...result.slots]);
   for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,theory:{required:u.missing,scheduled:0},
     labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
@@ -215,7 +225,8 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   }
   const maps = makeMaps(divisions, subjects);
   const teacherName = new Map(divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]));
-  const preview = [...lockedHere, ...result.slots].map((x) => ({
+  const preview = [...lockedHere, ...result.slots].map((x, i) => ({
+    draftIndex: i < lockedHere.length ? null : i - lockedHere.length,
     ...x, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
     professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
   }));

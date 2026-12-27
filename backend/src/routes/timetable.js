@@ -317,7 +317,7 @@ r.get('/slots', staff, validate({ query: z.object({ divisionId: z.coerce.number(
   }));
 
 r.post('/generate', staff,
-  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional() }) }),
+  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), draftMoves: z.array(z.object({ index: z.number().int().min(0), weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20) }).strict()).max(500).optional() }) }),
   manage(deptFromQueryOrBody),
   asyncHandler(async (req, res) => {
     const b = { ...req.body, seed: req.body.seed ?? 1 + Math.floor(Math.random() * 100000), userId: req.user.id };
