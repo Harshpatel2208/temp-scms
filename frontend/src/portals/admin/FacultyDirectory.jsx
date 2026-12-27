@@ -26,7 +26,7 @@ export function FacultyDirectory() {
   });
   return <section className="space-y-3 rounded-lg border bg-card p-4">
     <h2 className="font-semibold">Faculty and subjects</h2>
-    <p className="text-sm text-muted-foreground">All departments are shown. Add subjects each faculty can teach here. Current timetable assignments are listed separately.</p>
+    <p className="text-sm text-muted-foreground">All departments are shown. Add subjects each faculty can teach here.</p>
     <div className="flex flex-wrap gap-2"><Input className="w-64" placeholder="Find faculty…" value={search} onChange={e => setSearch(e.target.value)} />
       <Select className="w-44" value={dept} onChange={e => setDept(e.target.value)}><option value="">All departments</option>{departments.map(d => <option key={d}>{d}</option>)}</Select>
       <Select className="w-52" aria-label="Order faculty" value={order} onChange={e => setOrder(e.target.value)}>
@@ -35,12 +35,11 @@ export function FacultyDirectory() {
         <option value="assigned-high">Most assigned hours</option><option value="assigned-low">Least assigned hours</option>
         <option value="classes-high">Most subject assignments</option><option value="classes-low">Fewest subject assignments</option>
       </Select></div>
-    <div className="divide-y rounded-lg border">{rows.map(t => <div key={t.id} className="space-y-2 p-3">
+    <div className="divide-y divide-slate-500/60 rounded-lg border">{rows.map(t => <div key={t.id} className="space-y-2 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-medium">{t.full_name} · {t.dept_code}</p><p className="text-xs text-muted-foreground">{t.designation || 'Faculty'} · {t.login_id}</p></div>
         <Button size="sm" variant="outline" onClick={() => setEditing(editing === t.id ? null : t.id)}>{editing === t.id ? 'Close' : 'Edit subjects'}</Button></div>
       <p className="text-sm"><span className="font-medium">Can teach </span>{(t.expertise_ids || []).map(id => { const s = byId.get(id); return s ? `${s.code} ${s.name} (S${s.semester})` : null; }).filter(Boolean).join(' · ') || '— none selected'}</p>
       <p className="text-xs text-muted-foreground">{t.assigned_workload_hours || 0} / {t.weekly_workload_hours ?? 18} h scheduled · {free(t)} h remaining</p>
-      <p className="text-xs text-muted-foreground"><span className="font-medium">Assigned </span>{[...(t.teaching || []).map(x => `${x.code} · ${x.class}-${x.division}`), ...(t.theory_allocations || []).map(x => `${x.code} · ${x.class}-${x.division} (${x.periods} theory periods)`)].join(' / ') || '— no assignments'}</p>
       {editing === t.id && <FacultyExpertise key={t.id} teacher={t} />}
     </div>)}{!rows.length && <p className="p-3 text-sm">No matching faculty.</p>}</div>
   </section>;
