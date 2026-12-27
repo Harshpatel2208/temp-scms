@@ -16,6 +16,7 @@ import { BlockEditor } from '@/components/BlockEditor';
 import { FixedClassroomPicker } from '@/components/FixedClassroomPicker';
 import { ValidationReport } from '@/components/ValidationReport';
 import { TeachingAssignments } from './TeachingAssignments';
+import { MissingFaculty } from './MissingFaculty';
 import { cn, WEEKDAYS } from '@/lib/utils';
 import { PageState } from '@/components/PageState';
 
@@ -182,6 +183,7 @@ export default function TimetableManager() {
                   gen.mutate({ commit: true, seed: preview.seed, acknowledge: hasWarnings });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
+            {cls && <MissingFaculty key={`${clsKey}-${preview.seed}`} cls={cls} unplaced={preview.unplaced} onSaved={() => gen.mutate({ commit: false })} />}
             <ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} />
             {preview.quotas && <div className="w-full space-y-1 text-xs"><p className="font-semibold">Subject quota summary</p>{preview.quotas.map((q,i) => <p key={i}>{subjects.data?.find(s=>s.id===q.subjectId)?.name || q.subjectId} · Theory: {q.theory.scheduled}/{q.theory.required}{q.labs.length ? ` · Lab: ${q.labs.map(b=>`${b.scheduled}/${b.required} periods per batch ${b.batchNumber}`).join(" · ")}` : ''}</p>)}</div>}
             {preview.workloadWarnings?.map(w => <div key={w.professorId} className="w-full rounded-md border border-red-400 bg-red-50 p-3 text-sm text-red-800">
