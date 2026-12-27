@@ -27,3 +27,30 @@ test('three separate practical batches can run in parallel in distinct labs with
   assert.equal(new Set(sessions.map(x=>x[0].roomId)).size,3);
   assert.equal(new Set(sessions.map(x=>x[0].professorId)).size,3);
 });
+
+test('prefer one lab window per division per day, with a fallback when days are limited',()=>{
+  const lessons=[1,2,3].map(subjectId=>({divisionId:1,divisionName:'A',semester:7,subjectId,
+    professorId:'p',count:0,labHours:2,kind:'elective',batchCount:1,size:20}));
+  const rooms=[{id:1,room_type:'PRACTICAL_LAB',capacity:30}];
+  const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
+  const spread=generatePracticalTimetable({divisions:[{id:1,size:20}],lessons,rooms,config});
+  assert.equal(spread.unplaced.length,0);
+  assert.equal(new Set(spread.slots.filter(s=>s.period===1).map(s=>s.weekday)).size,3);
+  const fallback=generatePracticalTimetable({divisions:[{id:1,size:20}],lessons,rooms,
+    config:{...config,workingDays:[1]}});
+  assert.equal(fallback.unplaced.length,0);
+  assert.equal(fallback.slots.length,6);
+});
+
+test('spread each student batch across days even when division batches run in parallel',()=>{
+  const lessons=[1,2,3].map(subjectId=>({divisionId:1,divisionName:'A',semester:7,subjectId,
+    professorId:`p${subjectId}`,count:0,labHours:2,size:60}));
+  const rooms=[1,2,3].map(id=>({id,room_type:'PRACTICAL_LAB',capacity:30}));
+  const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,rooms,config});
+  assert.equal(r.unplaced.length,0);
+  for (const batch of ['7A1','7A2','7A3']) {
+    const sessions=new Map(r.slots.filter(s=>s.batchKey===batch).map(s=>[s.sessionId,s.weekday]));
+    assert.equal(new Set(sessions.values()).size,3);
+  }
+});

@@ -94,15 +94,41 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
   for (const t of tasks) {
     let chosen = null;
     const grouped = t.kind==='elective' && t.groupId != null && t.pickCount===1;
+    // Count distinct two-period lab windows, so parallel batches count as one window.
+    const byTime = new Map(), sessions = new Map(), batchSessions = new Map(), subjectDays = new Set();
+    for (const s of occupied) {
+      const time = `${s.weekday}|${s.period}`;
+      if (!byTime.has(time)) byTime.set(time, []);
+      byTime.get(time).push(s);
+      if (s.divisionId !== t.divisionId || s.sessionType !== 'lab') continue;
+      if (s.subjectId === t.subjectId && s.batchKey === t.batchKey) subjectDays.add(s.weekday);
+      const key = s.sessionId || `${s.weekday}|${s.period}`;
+      const previous = sessions.get(key);
+      if (!previous || s.period < previous.period) sessions.set(key, {day:s.weekday, period:s.period});
+      if (s.batchKey === t.batchKey) {
+        const prior = batchSessions.get(key);
+        if (!prior || s.period < prior.period) batchSessions.set(key, {day:s.weekday, period:s.period});
+      }
+    }
+    const windows = new Map();
+    for (const s of sessions.values()) {
+      if (!windows.has(s.day)) windows.set(s.day, new Set());
+      windows.get(s.day).add(s.period);
+    }
+    const batchWindows = new Map();
+    for (const s of batchSessions.values()) {
+      if (!batchWindows.has(s.day)) batchWindows.set(s.day, new Set());
+      batchWindows.get(s.day).add(s.period);
+    }
     const reasons = { noAdjacentPeriods:false, professorUnavailable:false, professorBusy:false, batchBusy:false, noCompatibleLab:false };
     const blockedAt = [];
     for (const day of config.workingDays) {
-      if (occupied.some(s => s.divisionId === t.divisionId && s.subjectId === t.subjectId && s.batchKey === t.batchKey && s.weekday === day && s.sessionType === 'lab')) continue;
+      if (subjectDays.has(day)) continue;
       for (let i=0; i<periods.length-1; i++) {
         const pair = [periods[i],periods[i+1]];
         if (pair[0].endMin !== pair[1].startMin) { reasons.noAdjacentPeriods=true; continue; }
         if (!pair.every(p => isAvailable(availability,t.professorId,day,p))) { reasons.professorUnavailable=true; blockedAt.push({day,period:pair[0].period,why:'professor unavailable'}); continue; }
-        const inTime = occupied.filter(s => s.weekday === day && pair.some(p => p.period === s.period));
+        const inTime = pair.flatMap(p => byTime.get(`${day}|${p.period}`) || []);
         if (inTime.some(s => s.professorId === t.professorId)) { reasons.professorBusy=true; blockedAt.push({day,period:pair[0].period,why:'professor already allocated'}); continue; }
         if (inTime.some(s => divisionConflict({...t,sessionType:'lab'},s,lookup))) { reasons.batchBusy=true; blockedAt.push({day,period:pair[0].period,why:'division or batch already allocated'}); continue; }
         const labs = rooms.filter(r => r.room_type && r.room_type !== 'CLASSROOM' && (!t.labType || r.room_type === t.labType)
@@ -110,10 +136,15 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
         labs.sort((a,b) => Number(a.capacity < t.batchSize)-Number(b.capacity < t.batchSize) || Math.abs(a.capacity-t.batchSize)-Math.abs(b.capacity-t.batchSize));
         if (!labs.length) { reasons.noCompatibleLab=true; blockedAt.push({day,period:pair[0].period,why:'no compatible lab available'}); continue; }
         const overlap = grouped ? inTime.filter(s=>alternative(t,s,lookup)).length : 0;
-        if (!chosen || overlap > chosen.overlap) chosen = { day, period: pair[0].period, room: labs[0], overlap };
-        if (!grouped) break;
+        const dayWindows = windows.get(day) || new Set();
+        const windowCount = dayWindows.size + Number(!dayWindows.has(pair[0].period));
+        const ownWindows = batchWindows.get(day) || new Set();
+        const batchCount = ownWindows.size + Number(!ownWindows.has(pair[0].period));
+        // Prefer one lab per student batch per day, then fewer windows for the division.
+        // Both are preferences, so a second lab remains possible when needed.
+        const score = batchCount * 1000000 + windowCount * 1000 - overlap * 10 + config.workingDays.indexOf(day) * 0.01 + pair[0].period * 0.001;
+        if (!chosen || score < chosen.score) chosen = { day, period: pair[0].period, room: labs[0], score };
       }
-      if (chosen && !grouped) break;
     }
     if (!chosen) {
       const why = [];
