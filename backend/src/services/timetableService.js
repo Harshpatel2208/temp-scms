@@ -102,7 +102,7 @@ async function loadClass(c, deptId, semester) {
                FROM divisions dv JOIN departments dp ON dp.id=dv.dept_id WHERE dv.dept_id=$1 AND dv.semester=$2 ORDER BY dv.name`, [deptId, semester]);
   const subs = await
     c.query(`SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", g.pick_count AS "pickCount", s.practical_batch_count AS "batchCount", s.professor_id AS "professorId", u.full_name AS "professorName"
-               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.archived_at IS NULL AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
+               FROM subjects s LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups g ON g.id=s.group_id WHERE s.archived_at IS NULL AND NOT s.timetable_exempt AND s.dept_id=$1 AND s.semester=$2 ORDER BY s.code`, [deptId, semester]);
   const asg = await c.query('SELECT a.subject_id, a.division_id, a.professor_id, u.full_name FROM subject_division_professors a JOIN users u ON u.id=a.professor_id JOIN subjects s ON s.id=a.subject_id WHERE s.dept_id=$1 AND s.semester=$2', [deptId, semester]);
   const over = new Map(asg.rows.map((x) => [`${x.subject_id}|${x.division_id}`, { professorId: x.professor_id, professorName: x.full_name }]));
   /** Effective teacher of a subject in one division (division override, else the subject's default professor). */
@@ -277,9 +277,10 @@ export async function placeSlot(c, { divisionId, weekday, period, subjectId, roo
   if (!dv[0]) throw notFound('Division not found');
   const assignedRoomId = roomId ?? dv[0].fixed_classroom_id ?? null;
   const { rows: sj } = await c.query(
-    `SELECT s.id, s.dept_id, s.semester, COALESCE(a.professor_id, s.professor_id) AS professor_id FROM subjects s
+    `SELECT s.id, s.dept_id, s.semester, s.timetable_exempt, COALESCE(a.professor_id, s.professor_id) AS professor_id FROM subjects s
        LEFT JOIN subject_division_professors a ON a.subject_id=s.id AND a.division_id=$2 WHERE s.id=$1`, [subjectId, divisionId]);
   if (!sj[0] || sj[0].dept_id !== dv[0].dept_id || sj[0].semester !== dv[0].semester) throw badRequest('That subject does not belong to this division’s class');
+  if (sj[0].timetable_exempt) throw badRequest('Project and library subjects do not have timetable sessions');
   if (!sj[0].professor_id) throw badRequest('Assign a professor to this subject for this division first (Subjects & Teachers)');
   const cfg = await getConfig(c);
   const candidate = { divisionId, weekday, period, subjectId, professorId: sj[0].professor_id, roomId: assignedRoomId, sessionType:'theory' };

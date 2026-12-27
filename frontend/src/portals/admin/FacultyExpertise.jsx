@@ -19,7 +19,7 @@ export function FacultyExpertise({ teacher }) {
   }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['faculty-expertise', teacher.id] }); qc.invalidateQueries({ queryKey: ['admin', 'teachers'] }); qc.invalidateQueries({ queryKey: ['tt'] }); toast.success('Subjects saved'); },
     onError: e => toast.error(e.message) });
-  const shown = (subjects.data || []).filter(s => (all || s.dept_code === teacher.dept_code || selected.includes(s.id) || assigned.includes(s.id)) && `${s.name} ${s.code}`.toLowerCase().includes(search.toLowerCase()))
+  const shown = (subjects.data || []).filter(s => !s.timetable_exempt && (all || s.dept_code === teacher.dept_code || selected.includes(s.id) || assigned.includes(s.id)) && `${s.name} ${s.code}`.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => Number(assigned.includes(b.id)) - Number(assigned.includes(a.id)));
   return <section className="space-y-2 border-t pt-4">
     <h3 className="text-sm font-semibold">Subjects this faculty can teach</h3>

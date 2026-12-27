@@ -31,7 +31,7 @@ export default function Subjects() {
   const remove = useMutation({ mutationFn: (id) => api.del(`/admin/subjects/${id}`), onSuccess: () => { toast.success('Deleted'); inv(); }, onError: toast.error });
 
   const cols = useMemo(() => [
-    { header: 'Subject', accessorKey: 'name', cell: ({ row: { original: r } }) => <div><p className="font-medium">{r.name}</p><p className="font-mono text-[11px] text-muted-foreground">{r.code}</p></div> },
+    { header: 'Subject', accessorKey: 'name', cell: ({ row: { original: r } }) => <div><p className="font-medium">{r.name}</p><p className="font-mono text-[11px] text-muted-foreground">{r.code}</p>{r.timetable_exempt && <Badge>No timetable</Badge>}</div> },
     { header: 'Class', id: 'cls', accessorFn: (r) => `${r.dept_code} S${r.semester}`, cell: ({ getValue }) => <Badge tone="primary">{getValue()}</Badge> },
     { header: 'Credits', accessorKey: 'credits' }, { header: 'L-T-P hrs', id: 'ltp', accessorFn: (r) => ltp(r) || '', cell: ({ getValue }) => getValue() || '—' }, { header: 'Lecture hrs/wk', accessorFn: (r) => r.lecture_hours ?? r.weekly_periods }, { header: 'Lab hrs/wk', accessorKey: 'lab_hours' },
     { header: 'Type', accessorKey: 'kind', cell: ({ getValue }) => (getValue() === 'elective' ? <Badge tone="accent">choice</Badge> : <span className="text-xs text-muted-foreground">compulsory</span>) },
@@ -41,7 +41,7 @@ export default function Subjects() {
         <Button size="sm" variant="ghost" aria-label="Edit subject" onClick={() => {
           setEditing(r.id); setF({ deptId:r.dept_id, code:r.code, name:r.name, semester:r.semester, credits:r.credits,
             lectureHours:r.lecture_hours ?? Math.max(1,r.weekly_periods), labHours:r.lab_hours ?? 0, labType:r.lab_type || '',
-            professorId:r.professor_id, syllabusUrl:r.syllabus_url, kind:r.kind || 'core', practicalBatchCount:r.practical_batch_count || 1 }); setOpen(true);
+            professorId:r.professor_id, syllabusUrl:r.syllabus_url, kind:r.kind || 'core', practicalBatchCount:r.practical_batch_count || 1, timetableExempt:r.timetable_exempt }); setOpen(true);
         }}><Pencil className="h-3.5 w-3.5" /></Button>
         <Button size="sm" variant="ghost" aria-label="Delete" onClick={() => confirm(`Delete ${r.code}? Attendance, exams and timetable slots for it are removed too.`) && remove.mutate(r.id)}><Trash2 className="h-3.5 w-3.5 text-destructive" /></Button></div>) },
   ], [remove]);
@@ -58,8 +58,9 @@ export default function Subjects() {
           <Field label="Name" className="sm:col-span-2"><Input value={f.name} onChange={s('name')} /></Field>
           <Field label="Semester"><Input type="number" min={1} max={12} value={f.semester} onChange={s('semester')} /></Field>
           <Field label="Credits"><Input type="number" min={0.5} max={12} step={0.5} value={f.credits} onChange={s('credits')} /></Field>
-          <Field label="Weekly lecture hours"><Input type="number" min={0} max={12} value={f.lectureHours} onChange={s('lectureHours')} /></Field>
-          <Field label="Weekly lab hours" hint="Use an even number"><Input type="number" min={0} max={24} step={2} value={f.labHours} onChange={s('labHours')} /></Field>
+          {f.timetableExempt && <p className="text-sm text-muted-foreground sm:col-span-2">This subject has no scheduled lectures, labs or faculty assignments.</p>}
+          <Field label="Weekly lecture hours"><Input disabled={!!f.timetableExempt} type="number" min={0} max={12} value={f.lectureHours} onChange={s('lectureHours')} /></Field>
+          <Field label="Weekly lab hours" hint="Use an even number"><Input disabled={!!f.timetableExempt} type="number" min={0} max={24} step={2} value={f.labHours} onChange={s('labHours')} /></Field>
           <Field label="Compatible lab type"><Select value={f.labType} onChange={s('labType')}><option value="">Any compatible lab</option><option value="COMPUTER_LAB">Computer laboratory</option><option value="PRACTICAL_LAB">Practical laboratory</option><option value="OTHER_LAB">Other laboratory</option></Select></Field>
           <Field label="Subject type"><Select value={f.kind} onChange={s('kind')}><option value="core">Core</option><option value="elective">Elective</option></Select></Field>
           {f.kind==='elective' && <Field label="Practical batches"><Select value={f.practicalBatchCount} onChange={s('practicalBatchCount')}>

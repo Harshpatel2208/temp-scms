@@ -246,7 +246,7 @@ r.put('/teachers/:id/expertise', validate({ params: uuidParam, body: strictObj({
   const ids = [...new Set(req.body.subjectIds)];
   await withTransaction(async c => {
     if (!(await c.query('SELECT 1 FROM professor_profiles WHERE user_id=$1 FOR UPDATE', [req.params.id])).rowCount) throw notFound('Professor not found');
-    if (ids.length && (await c.query('SELECT 1 FROM subjects WHERE id=ANY($1::int[])', [ids])).rowCount !== ids.length) throw badRequest('Unknown subject');
+    if (ids.length && (await c.query('SELECT 1 FROM subjects WHERE id=ANY($1::int[]) AND NOT timetable_exempt', [ids])).rowCount !== ids.length) throw badRequest('Unknown subject or subject excluded from timetable assignments');
     await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
     for (const subjectId of new Set(req.body.removeAssignedIds)) {
       if (ids.includes(subjectId)) throw badRequest('A selected subject cannot also be removed');
@@ -351,7 +351,7 @@ r.get(
   validate({ query: z.object({ deptId: z.coerce.number().int().positive().optional(), semester: z.coerce.number().int().min(1).max(12).optional() }) }),
   asyncHandler(async (req, res) => {
     const { rows } = await query(
-      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.lecture_hours, s.lab_hours, s.lab_type, s.practical_batch_count, s.kind, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
+      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.lecture_hours, s.lab_hours, s.lab_type, s.practical_batch_count, s.kind, s.timetable_exempt, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
               COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'division', dv.name, 'professorId', t.professor_id, 'professorName', tu.full_name, 'overridden', a.professor_id IS NOT NULL) ORDER BY dv.name)
                           FROM subject_teachers t JOIN divisions dv ON dv.id=t.division_id JOIN users tu ON tu.id=t.professor_id
                           LEFT JOIN subject_division_professors a ON a.subject_id=t.subject_id AND a.division_id=t.division_id WHERE t.subject_id=s.id), '[]') AS teachers
@@ -393,10 +393,12 @@ r.put('/subjects/:id', validate({ params: idParam, body: subjectBody }), asyncHa
   const b = req.body;
   await assertProfessor(b.professorId);
   const rows = await withTransaction(async (c) => {
-    const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours, timetable_exempt FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!prev.rows[0]) throw notFound();
     const lectureHours = b.lectureHours ?? b.weeklyPeriods ?? prev.rows[0].lecture_hours;
     const labHours = b.labHours ?? prev.rows[0].lab_hours;
+    if (prev.rows[0].timetable_exempt && (lectureHours || labHours || b.professorId))
+      throw badRequest('Project and library subjects do not have timetable hours or faculty assignments');
     if (labHours === 0) {
       const practicals = await c.query("SELECT 1 FROM timetable_slots WHERE subject_id=$1 AND session_type='lab' LIMIT 1", [req.params.id]);
       if (practicals.rowCount) throw conflict('Remove this subject’s scheduled practical sessions before setting weekly lab hours to 0', 'SUBJECT_HAS_LAB_SESSIONS');

@@ -60,6 +60,10 @@ CREATE OR REPLACE VIEW subject_teachers AS
   if (!electiveRule.rows[0].installed) {
     await pool.query(await readFile(new URL('./sql/parallelElectives.sql', import.meta.url), 'utf8'));
   }
+  const exemptRule = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='subjects' AND column_name='timetable_exempt'");
+  if (!exemptRule.rowCount) {
+    await pool.query(await readFile(new URL('./sql/exemptProjectLibrary.sql', import.meta.url), 'utf8'));
+  }
 
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy

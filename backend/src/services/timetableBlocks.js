@@ -26,6 +26,7 @@ async function validate(c, block, rows, config) {
   const subject = subjects[0];
   if (!subject || subject.dept_id !== subject.division_dept || subject.semester !== subject.division_sem)
     throw badRequest('Subject does not belong to this division');
+  if (subject.timetable_exempt) throw badRequest('This subject does not have timetable sessions');
   if (block.sessionType === 'lab' && !subject.lab_hours) throw badRequest('This subject has no practical hours');
   if (block.sessionType === 'lab') {
     const batches = (await c.query(subject.kind === 'elective'
