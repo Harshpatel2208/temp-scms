@@ -423,7 +423,7 @@ r.delete('/draft', staff, validate({ query:z.object({deptId:dept, semester:sem, 
   }));
 
 r.post('/generate-semester-set', adminOnly, validate({ body: strictObj({
-  mode: z.enum(['odd', 'even']), seed: z.number().int().min(1).max(1000000).optional(),
+  mode: z.enum(['odd', 'even']), deptId:z.number().int().positive(), seed: z.number().int().min(1).max(1000000).optional(),
 }) }), asyncHandler(async (req, res) => {
   const seed = req.body.seed ?? 1 + Math.floor(Math.random() * 100000);
   const out = await withTransaction(c => tt.previewSemesterSet(c, { ...req.body, seed }), { isolation: 'REPEATABLE READ' });

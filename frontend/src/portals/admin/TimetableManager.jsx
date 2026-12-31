@@ -55,6 +55,8 @@ export default function TimetableManager() {
   const availableClasses = (classes.data || []).filter(c => semesterNumbers.includes(c.semester));
   const departments = [...new Map((classes.data || []).map(c => [c.deptId, c])).values()];
   const changeClass = (department, semester, mode = semesterMode) => {
+    setSharedPreview(null);
+    setPreview(null);
     const allowed = mode === 'odd' ? [1, 3, 5, 7] : mode === 'even' ? [2, 4, 6, 8] : [1, 2, 3, 4, 5, 6, 7, 8];
     const options = (classes.data || []).filter(c => allowed.includes(c.semester));
     const next = options.find(c => c.deptId === department && c.semester === semester)
@@ -109,7 +111,7 @@ export default function TimetableManager() {
     setSharedPreview(null); setDraftMode(true); setDraftDirty(false); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
   };
   const generateSet = useMutation({
-    mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode }),
+    mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode, deptId: cls.deptId }),
     onSuccess: (r) => {
       if (!r.previews.length) { toast.error('No divisions found for these semesters.'); return; }
       const selected = r.previews.find(p => p.deptId === cls?.deptId && p.semester === cls?.semester) || r.previews[0];
@@ -226,11 +228,11 @@ export default function TimetableManager() {
           <Select className="w-36" aria-label="Semester" value={cls?.semester ?? ''} onChange={e => changeClass(cls?.deptId, Number(e.target.value))}>
             {semesterNumbers.map(n => <option key={n} value={n} disabled={!availableClasses.some(c => c.deptId === cls?.deptId && c.semester === n)}>Semester {n}</option>)}
           </Select>
-          <Button variant="outline" onClick={() => semesterMode === 'separate' ? gen.mutate({ commit: false }) : generateSet.mutate()} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)} disabled={!divisions.length || (semesterMode !== 'separate' && user?.role !== 'admin')}><Wand2 className="h-4 w-4" />Generate preview</Button>
+          <Button variant="outline" onClick={() => semesterMode === 'separate' ? gen.mutate({ commit: false }) : generateSet.mutate()} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)} disabled={(!divisions.length && (semesterMode === 'separate' || !availableClasses.some(c=>c.deptId===cls?.deptId && c.divisions.length))) || (semesterMode !== 'separate' && user?.role !== 'admin')}><Wand2 className="h-4 w-4" />Generate preview</Button>
         </>} />
 
       {semesterMode !== 'separate' && <p className="mb-3 text-sm text-muted-foreground">
-        {semesterMode === 'odd' ? 'Odd' : 'Even'} semesters · {semesterNumbers.join(', ')} · {departments.length} departments
+        {cls?.deptCode} · {semesterMode === 'odd' ? 'Odd' : 'Even'} semesters · {semesterNumbers.join(', ')} · selected department only
       </p>}
       {sharedPreview && <Card className="mb-4"><CardContent className="space-y-3 pt-4">
         <div className="flex items-center justify-between gap-2"><p className="font-medium">Shared preview · {sharedPreview.mode} semesters</p>

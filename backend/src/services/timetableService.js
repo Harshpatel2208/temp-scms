@@ -361,16 +361,17 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   return { quotas, report, autoAssignments, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
 }
 
-/** Preview a semester parity across departments against one shared set of reservations.
+/** Preview a semester parity for one department against shared reservations.
  * Existing unlocked slots in the selected scope are replaced in the simulation only.
  * Locked slots and saved slots outside the scope remain reserved. No database writes.
  */
-export async function previewSemesterSet(c, { mode, seed = 1 }) {
+export async function previewSemesterSet(c, { mode, deptId, seed = 1 }) {
   if (!['odd', 'even'].includes(mode)) throw badRequest('Choose odd or even semesters.');
+  if (!Number.isInteger(deptId) || deptId<1) throw badRequest('Choose a department.');
   const semesters = mode === 'odd' ? [1, 3, 5, 7] : [2, 4, 6, 8];
   const { rows } = await c.query(`SELECT dv.id, dv.dept_id AS "deptId", dv.semester, d.code AS "deptCode"
     FROM divisions dv JOIN departments d ON d.id=dv.dept_id
-    WHERE dv.semester=ANY($1::int[]) ORDER BY dv.semester, d.code, dv.id`, [semesters]);
+    WHERE dv.semester=ANY($1::int[]) AND dv.dept_id=$2 ORDER BY dv.semester, d.code, dv.id`, [semesters,deptId]);
   const scopeIds = new Set(rows.map(d => d.id));
   const classes = [...new Map(rows.map(d => [`${d.deptId}|${d.semester}`, d])).values()];
   const reservations = [];
@@ -382,7 +383,7 @@ export async function previewSemesterSet(c, { mode, seed = 1 }) {
     reservations.push(...preview.slots.filter(s => s.draftIndex != null));
     previews.push({ deptId: cls.deptId, deptCode: cls.deptCode, semester: cls.semester, ...preview });
   }
-  return { mode, seed, previews };
+  return { mode, deptId, seed, previews };
 }
 
 /** Publish exactly one saved draft after checking it against current data. Call in a transaction. */
