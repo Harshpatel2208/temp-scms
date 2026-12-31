@@ -44,6 +44,12 @@ CREATE OR REPLACE VIEW subject_teachers AS
     WHERE s.archived_at IS NULL AND COALESCE(a.professor_id,s.professor_id) IS NOT NULL;`);
   // Idempotent schema upgrade for deployments without an interactive SQL shell.
   await pool.query('ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS designation_before_hod varchar(60)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS timetable_drafts (
+    dept_id integer NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+    semester integer NOT NULL CHECK (semester BETWEEN 1 AND 12), payload jsonb NOT NULL,
+    revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+    updated_by uuid REFERENCES users(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (dept_id, semester))`);
   await pool.query(`CREATE TABLE IF NOT EXISTS professor_subject_expertise (
     professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
     subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,

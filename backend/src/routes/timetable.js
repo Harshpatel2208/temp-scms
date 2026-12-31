@@ -365,6 +365,49 @@ r.get('/slots', staff, validate({ query: z.object({ divisionId: z.coerce.number(
     res.json({ config: cfg, periods: buildPeriods(cfg), slots: await tt.listSlots(pool, 't.division_id=$1', [req.query.divisionId]) });
   }));
 
+r.get('/draft', staff, validate({ query: z.object({ deptId: dept, semester: sem }) }), manage(deptFromQueryOrBody),
+  asyncHandler(async (req,res) => {
+    const { rows } = await query(`SELECT payload, revision, updated_at AS "updatedAt" FROM timetable_drafts
+      WHERE dept_id=$1 AND semester=$2`, [req.query.deptId,req.query.semester]);
+    res.json(rows[0] || null);
+  }));
+
+const draftSlot = z.object({ divisionId:z.number().int().positive(), subjectId:z.number().int().positive(),
+  professorId:z.string().uuid().nullable().optional(), roomId:z.number().int().positive().nullable().optional(),
+  weekday:z.number().int().min(0).max(6), period:z.number().int().min(1).max(20),
+  sessionType:z.enum(['theory','lab']), draftIndex:z.number().int().min(0).nullable().optional(),
+}).passthrough();
+r.post('/draft', staff, validate({ body: strictObj({ deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
+  revision:z.number().int().positive().nullable(), payload:z.object({ seed:z.number().int().min(1).max(1000000),
+    slots:z.array(draftSlot).max(5000), unplaced:z.array(z.unknown()).max(5000),
+    autoAssignments:z.array(z.unknown()).max(5000), placed:z.number().int().min(0), kept:z.number().int().min(0),
+    report:z.unknown().nullable().optional(), workloadWarnings:z.array(z.unknown()).optional(),
+  }).strict() }) }), manage(deptFromQueryOrBody), asyncHandler(async (req,res) => {
+    const {deptId,semester,revision,payload}=req.body;
+    const valid = await query('SELECT 1 FROM divisions WHERE dept_id=$1 AND semester=$2 LIMIT 1',[deptId,semester]);
+    if (!valid.rowCount) throw badRequest('No divisions exist for this semester.');
+    const invalid = await query(`SELECT 1 FROM unnest($3::int[], $4::int[]) x(division_id,subject_id)
+      LEFT JOIN divisions d ON d.id=x.division_id AND d.dept_id=$1 AND d.semester=$2
+      LEFT JOIN subjects s ON s.id=x.subject_id AND s.dept_id=$1 AND s.semester=$2
+      WHERE d.id IS NULL OR s.id IS NULL LIMIT 1`,[deptId,semester,payload.slots.map(s=>s.divisionId),payload.slots.map(s=>s.subjectId)]);
+    if (invalid.rowCount) throw badRequest('Draft contains a subject or division outside this semester.');
+    const result = revision == null
+      ? await query(`INSERT INTO timetable_drafts(dept_id,semester,payload,updated_by) VALUES($1,$2,$3,$4)
+          ON CONFLICT DO NOTHING RETURNING revision, updated_at AS "updatedAt"`,[deptId,semester,payload,req.user.id])
+      : await query(`UPDATE timetable_drafts SET payload=$3, updated_by=$4, revision=revision+1, updated_at=now()
+          WHERE dept_id=$1 AND semester=$2 AND revision=$5 RETURNING revision, updated_at AS "updatedAt"`,[deptId,semester,payload,req.user.id,revision]);
+    if (!result.rowCount) throw conflict('This draft changed. Reload it before saving.');
+    res.json(result.rows[0]);
+  }));
+
+r.delete('/draft', staff, validate({ query:z.object({deptId:dept, semester:sem, revision:z.coerce.number().int().positive()}) }),
+  manage(deptFromQueryOrBody), asyncHandler(async (req,res) => {
+    const result=await query('DELETE FROM timetable_drafts WHERE dept_id=$1 AND semester=$2 AND revision=$3',
+      [req.query.deptId,req.query.semester,req.query.revision]);
+    if (!result.rowCount) throw conflict('This draft changed. Reload it before discarding.');
+    res.json({ok:true});
+  }));
+
 r.post('/generate-semester-set', adminOnly, validate({ body: strictObj({
   mode: z.enum(['odd', 'even']), seed: z.number().int().min(1).max(1000000).optional(),
 }) }), asyncHandler(async (req, res) => {

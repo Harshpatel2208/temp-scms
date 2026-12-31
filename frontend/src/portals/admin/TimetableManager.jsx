@@ -19,6 +19,7 @@ import { FacultyDirectory } from './FacultyDirectory';
 import { useAuth } from '@/context/AuthContext';
 import { useSearchParams } from 'react-router-dom';
 import { cn, WEEKDAYS } from '@/lib/utils';
+import { moveDraftSession } from '@/lib/timetableDraft';
 
 const ICON = { high: AlertTriangle, medium: Lightbulb, info: Info };
 const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-primary' };
@@ -35,6 +36,8 @@ export default function TimetableManager() {
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [sharedPreview, setSharedPreview] = useState(null);
+  const [draftMode, setDraftMode] = useState(false);
+  const [draftRevision, setDraftRevision] = useState(null);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
   const [sel, setSel] = useState(null);
@@ -53,7 +56,7 @@ export default function TimetableManager() {
     setClsKey(next ? `${next.deptId}-${next.semester}` : '');
   };
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
-  useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
+  useEffect(() => { setPreview(null); setDraftMode(false); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
   useEffect(() => {
     if (!sharedPreview || !cls) return;
     setPreview(sharedPreview.previews.find(p => p.deptId === cls.deptId && p.semester === cls.semester) || null);
@@ -62,11 +65,28 @@ export default function TimetableManager() {
   const saved = useQuery({ queryKey: ['tt', 'slots', divId], queryFn: () => api.get('/timetable/slots', { divisionId: divId }), enabled: !!divId });
   const subjects = useQuery({ queryKey: ['tt', 'subjects', clsKey], queryFn: () => api.get('/timetable/subjects', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls });
   const rooms = useQuery({ queryKey: ['tt', 'rooms'], queryFn: () => api.get('/timetable/rooms') });
+  const storedDraft = useQuery({ queryKey: ['tt', 'draft', clsKey],
+    queryFn: () => api.get('/timetable/draft', { deptId:cls.deptId, semester:cls.semester }), enabled: !!cls });
   const sugg = useQuery({ queryKey: ['tt', 'sugg', clsKey, saved.dataUpdatedAt], queryFn: () => api.get('/timetable/suggestions', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls && !preview });
   const alts = useQuery({ queryKey: ['tt', 'alts', sel?.id], queryFn: () => api.get(`/timetable/slots/${sel.id}/alternatives`), enabled: !!sel?.id && !preview });
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ['tt'] }); };
   const err = (e) => toast.error(e.message, e.code === 'VALIDATION' ? e.details?.map((d) => d.message).join(' · ') : undefined);
+  const saveDraft = useMutation({
+    mutationFn: () => {
+      const {seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}=preview;
+      return api.post('/timetable/draft', {deptId:cls.deptId,semester:cls.semester,
+        revision:draftMode ? draftRevision : storedDraft.data?.revision ?? null, payload:{seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}});
+    },
+    onSuccess: (result) => { if (draftMode) setDraftRevision(result.revision); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+  });
+  const deleteDraft = useMutation({ mutationFn: () => api.del(`/timetable/draft?deptId=${cls.deptId}&semester=${cls.semester}&revision=${storedDraft.data.revision}`),
+    onSuccess: () => { toast.success('Saved draft discarded.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]});
+      if (draftMode) { setPreview(null); setDraftMode(false); setSel(null); } }, onError:err });
+  const loadDraft = () => {
+    if (!storedDraft.data || (preview && !confirm('Replace the current preview with the saved draft?'))) return;
+    setSharedPreview(null); setDraftMode(true); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
+  };
   const generateSet = useMutation({
     mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode }),
     onSuccess: (r) => {
@@ -89,6 +109,7 @@ export default function TimetableManager() {
       ...(commit && {expectedAutoAssignments:(preview?.autoAssignments || []).map(({subjectId,divisionId,professorId})=>({subjectId,divisionId,professorId}))}), ...(seed && { seed }) }),
     onSuccess: (r, variables) => {
       setNeedsReview(false);
+      setDraftMode(false);
       setSel(null);
       if (r.committed) { setPreview(null); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
       else { setPreview(r); }
@@ -100,6 +121,7 @@ export default function TimetableManager() {
     weekday:s.weekday,period:s.period,roomId:s.sessionType==='lab' ? s.roomId ?? null : null
   }));
   const revalidatePreview = () => {
+    if (sharedPreview || draftMode) { setNeedsReview(true); setSel(null); return; }
     if (preview) { setNeedsReview(true); gen.mutate({commit:false,seed:preview.seed,positions:positions()}); }
     setSel(null);
   };
@@ -133,6 +155,16 @@ export default function TimetableManager() {
 
   const onCell = (weekday, period, slot) => {
     if (sharedPreview) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
+    if (draftMode) {
+      if (slot) { if (!slot.locked && slot.draftIndex != null) setSel(slot); return; }
+      if (sel?.draftIndex != null && grid) {
+        try {
+          const moved=moveDraftSession(preview.slots,sel.draftIndex,weekday,period,grid.config,grid.periods);
+          setPreview({...preview,slots:moved,report:null,workloadWarnings:[]}); setSel(null);
+        } catch (e) { toast.error(e.message); }
+      }
+      return;
+    }
     if (preview) {
       if (slot) { if (sel?.draftIndex != null && !slot) return; setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
       if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [{ index: sel.draftIndex, weekday, period }], positions:positions() });
@@ -193,6 +225,15 @@ export default function TimetableManager() {
         {assignmentView ? <TeachingAssignments cls={cls} onSaved={revalidatePreview} /> : <FacultyDirectory />}
       </div> : <TeachingAssignments cls={cls} />) : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
         <DivisionClassrooms key={clsKey} cls={cls} onSaved={revalidatePreview} />
+        <Card className="mb-4"><CardContent className="flex flex-wrap items-center justify-between gap-2 pt-4">
+          <div><p className="font-medium">Semester draft</p><p className="text-xs text-muted-foreground">
+            {storedDraft.data ? `Saved ${new Date(storedDraft.data.updatedAt).toLocaleString()} · revision ${storedDraft.data.revision}` : 'No saved draft for this department and semester.'}
+          </p></div>
+          <div className="flex gap-2">
+            {storedDraft.data && <><Button variant="outline" size="sm" onClick={loadDraft}>Load draft</Button>
+              <Button variant="outline" size="sm" onClick={() => confirm('Discard the saved draft? Published timetables will be kept.') && deleteDraft.mutate()}>Discard saved draft</Button></>}
+          </div>
+        </CardContent></Card>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
@@ -203,9 +244,12 @@ export default function TimetableManager() {
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
+              <Button variant="outline" disabled={saveDraft.isPending || storedDraft.isLoading} onClick={() => {
+                if (!storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
+              }}>Save draft</Button>
               <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null);}}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => sharedPreview ? generateSet.mutate() : gen.mutate({ commit: false })} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
-              <Button disabled={!!sharedPreview || needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
+              <Button disabled={!!sharedPreview || draftMode || needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
@@ -216,8 +260,9 @@ export default function TimetableManager() {
                 {subjects.data?.find(s=>s.id===a.subjectId)?.name || a.subjectId} · Division {divisions.find(d=>d.id===a.divisionId)?.name} · {a.professorName}
               </li>)}</ul>
             </details>}
-            {needsReview && <div className="w-full text-xs text-warning">Settings changed. Your layout is kept while it is checked.
+            {needsReview && !sharedPreview && !draftMode && <div className="w-full text-xs text-warning">Settings changed. Your layout is kept while it is checked.
               <Button size="sm" variant="outline" className="ml-2" onClick={revalidatePreview} loading={gen.isPending}>Recheck preview</Button></div>}
+            {draftMode && <p className="w-full text-xs text-muted-foreground">Draft editing · select a session, then an empty cell to move it. Save draft to keep changes. Cross-semester validation is required before publishing.</p>}
           </CardContent></Card>
         )}
 
@@ -225,7 +270,7 @@ export default function TimetableManager() {
           <div className="space-y-2">
             {!grid ? <Skeleton className="h-96" /> : (
               <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
-                empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
+                empty={(d, p) => (sel && (!preview || draftMode) ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}
             <p className="text-xs text-muted-foreground">{sharedPreview ? 'Shared preview · select a lecture to inspect it.' : preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
@@ -268,7 +313,7 @@ export default function TimetableManager() {
 
       {detail && cls && divisions.find(d=>d.id===detail.divisionId) && <ScheduleDetail
         key={detail.divisionId+'|'+detail.subjectId+'|'+(detail.slot?.draftIndex ?? detail.slot?.id ?? '')}
-        cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview} readOnly={!!sharedPreview}
+        cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview} readOnly={!!sharedPreview || draftMode}
         onClose={()=>setDetail(null)} onChanged={revalidatePreview}
         onMove={()=>{if (!sharedPreview) setSel(detail.slot);setDetail(null);}}
         onDraftRoom={sharedPreview ? undefined : (index,roomId)=>gen.mutateAsync({commit:false,seed:preview.seed,

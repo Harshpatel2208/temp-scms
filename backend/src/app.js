@@ -64,7 +64,7 @@ export function createApp() {
   // rawBody is kept only for the payment webhook so its HMAC signature can be checked byte-for-byte
   const standardJson = express.json({ limit: '200kb', strict: true, verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = buf; } });
   const timetableJson = express.json({ limit: '1mb', strict: true });
-  app.use((req,res,next) => (req.method==='POST' && /^\/api\/timetable\/generate(?:\?|$)/.test(req.originalUrl)
+  app.use((req,res,next) => (req.method==='POST' && /^\/api\/timetable\/(?:generate|draft)(?:\?|$)/.test(req.originalUrl)
     ? timetableJson : standardJson)(req,res,next));
 
   // Uploaded branding + profile images. nosniff + sandbox CSP stop any content-type confusion attack.
