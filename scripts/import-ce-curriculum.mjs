@@ -12,6 +12,8 @@ if(target==='render'&&!u.hostname.endsWith('.render.com'))throw Error('Unexpecte
 u.searchParams.delete('sslmode');
 const c=new pg.Client({connectionString:u.toString(),ssl:target==='render'?{rejectUnauthorized:false}:false,connectionTimeoutMillis:15000});
 const data=JSON.parse(fs.readFileSync(new URL('./ce-curriculum.json',import.meta.url)));
+for(const s of data) if(s.kind==='elective' && (!Number.isInteger(s.electiveGroup) || s.electiveGroup<1))
+  throw Error('Missing elective group for '+s.code);
 await c.connect();
 try{
  const dept=(await c.query("SELECT id FROM departments WHERE code='CE'")).rows[0];
@@ -39,6 +41,14 @@ try{
    await c.query('ALTER TABLE subjects ADD CONSTRAINT subjects_lecture_hours_check CHECK (lecture_hours >= 0)');
    await c.query('UPDATE subjects SET archived_at=COALESCE(archived_at,now()) WHERE dept_id=$1 AND NOT (code=ANY($2::text[]))',[dept.id,[...codes]]);
    const removed=await c.query('DELETE FROM timetable_slots t USING subjects s WHERE t.subject_id=s.id AND s.dept_id=$1 AND s.archived_at IS NOT NULL',[dept.id]);
+   const groups=new Map();
+   for(const x of data.filter(s=>s.kind==='elective')) {
+    const key=x.semester+'|'+x.electiveGroup;
+    if(groups.has(key))continue;
+    const group=(await c.query(`INSERT INTO elective_groups(dept_id,semester,name,pick_count) VALUES($1,$2,$3,1)
+      ON CONFLICT(dept_id,semester,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`,[dept.id,x.semester,'Elective '+x.electiveGroup])).rows[0];
+    groups.set(key,group.id);
+   }
    for(const x of data){
     const theory=x.l+x.t;
     await c.query(`INSERT INTO subjects (dept_id,code,name,semester,credits,weekly_periods,lecture_hours,lab_hours,l_hours,t_hours,p_hours,kind,practical_batch_count)
@@ -47,6 +57,8 @@ try{
        weekly_periods=EXCLUDED.weekly_periods,lecture_hours=EXCLUDED.lecture_hours,lab_hours=EXCLUDED.lab_hours,
        l_hours=EXCLUDED.l_hours,t_hours=EXCLUDED.t_hours,p_hours=EXCLUDED.p_hours,kind=EXCLUDED.kind,archived_at=NULL`,
      [dept.id,x.code,x.name,x.semester,x.credits,theory,x.p,x.l,x.t,x.kind,x.kind==='elective'?1:3]);
+    if(x.kind==='elective') await c.query('UPDATE subjects SET group_id=$2 WHERE dept_id=$1 AND code=$3',
+      [dept.id,groups.get(x.semester+'|'+x.electiveGroup),x.code]);
    }
    const count=(await c.query('SELECT count(*)::int n FROM subjects WHERE dept_id=$1 AND archived_at IS NULL',[dept.id])).rows[0].n;
    if(count!==data.length)throw Error('Unexpected active subject count');

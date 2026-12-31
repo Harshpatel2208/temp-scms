@@ -287,7 +287,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 1
   },
   {
     "code": "CT506A-N",
@@ -297,7 +298,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 1
   },
   {
     "code": "CT506B-N",
@@ -307,7 +309,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 1
   },
   {
     "code": "CT506C-N",
@@ -317,7 +320,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 1
   },
   {
     "code": "CT506D-N",
@@ -327,7 +331,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 1
   },
   {
     "code": "CE602-N",
@@ -387,7 +392,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 2
   },
   {
     "code": "CT604B-N",
@@ -397,7 +403,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 2
   },
   {
     "code": "CT604C-N",
@@ -407,7 +414,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 2
   },
   {
     "code": "CT604D-N",
@@ -417,7 +425,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 2
   },
   {
     "code": "CT604E-N",
@@ -427,7 +436,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 2
   },
   {
     "code": "CE605D-N",
@@ -437,7 +447,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CE605E-N",
@@ -447,7 +458,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CE605F-N",
@@ -457,7 +469,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CT605A-N",
@@ -467,7 +480,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CT605B-N",
@@ -477,7 +491,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CT605C-N",
@@ -487,7 +502,8 @@
     "t": 0,
     "p": 2,
     "credits": 4,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 3
   },
   {
     "code": "CE701-N",
@@ -527,7 +543,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 4
   },
   {
     "code": "CT703B-N",
@@ -537,7 +554,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 4
   },
   {
     "code": "CT703C-N",
@@ -547,7 +565,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 4
   },
   {
     "code": "CT703D-N",
@@ -557,7 +576,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 4
   },
   {
     "code": "CT704A-N",
@@ -567,7 +587,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 5
   },
   {
     "code": "CT704B-N",
@@ -577,7 +598,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 5
   },
   {
     "code": "CT704C-N",
@@ -587,7 +609,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 5
   },
   {
     "code": "CE801-N",
@@ -637,7 +660,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 6
   },
   {
     "code": "CE803E-N",
@@ -647,7 +671,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 6
   },
   {
     "code": "CT803A-N",
@@ -657,7 +682,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 6
   },
   {
     "code": "CT803B-N",
@@ -667,7 +693,8 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 6
   },
   {
     "code": "CT803C-N",
@@ -677,6 +704,7 @@
     "t": 0,
     "p": 2,
     "credits": 5,
-    "kind": "elective"
+    "kind": "elective",
+    "electiveGroup": 6
   }
 ]

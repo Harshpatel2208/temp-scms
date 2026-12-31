@@ -529,6 +529,7 @@ export async function getAssignments(c, deptId, semester) {
     divisions: divisions.map((d) => ({ id: d.id, name: d.name, students: d.size, mentorId: d.mentorId ?? null, mentorName: d.mentorName ?? null })),
     subjects: subjects.map((s) => ({
       id: s.id, code: s.code, name: s.name, credits: Number(s.credits), weekly: s.weekly,
+      kind: s.kind, groupId: s.groupId, groupName: s.groupName, pickCount: s.pickCount,
       lectureHours: s.lectureHours, labHours: s.labHours, labType: s.labType, batchCount: s.batchCount,
       teachers: divisions.map((d) => { const t = teacherOf(s, d.id); return { divisionId: d.id, professorId: t?.professorId ?? null, professorName: t?.professorName ?? null, overridden: over.has(`${s.id}|${d.id}`), allocations: allocations.filter(a => a.subject_id === s.id && a.division_id === d.id).map(a => ({ professorId: a.professor_id, periods: a.periods })) }; }),
     })),

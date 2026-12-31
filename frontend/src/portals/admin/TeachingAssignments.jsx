@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { subjectSections } from '@/lib/subjectGroups';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Save } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -69,7 +70,11 @@ export function TeachingAssignments({ cls, onSaved }) {
                 ))}
                 <td />
               </tr>
-              {subjects.map((s) => (
+              {subjectSections(subjects).map((section) => <Fragment key={section.id}>
+                <tr className="bg-muted/60"><th scope="rowgroup" colSpan={divisions.length + 2} className="px-3 py-2 text-left text-xs font-semibold">
+                  {section.name}{section.pickCount != null && <span className="ml-2 font-normal text-muted-foreground">· Choose {section.pickCount} of {section.subjects.length}</span>}
+                </th></tr>
+              {section.subjects.map((s) => (
                 <tr key={s.id}>
                   <td className="px-3 py-2"><p className="font-medium">{s.name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.code} · {s.weekly}/wk {s.weekly === 0 && <Badge>not timetabled</Badge>}</p></td>
                   {s.teachers.map((t) => (
@@ -84,6 +89,7 @@ export function TeachingAssignments({ cls, onSaved }) {
                   ))}
                   <td className="px-2 py-2"><Select className="h-8 min-w-[150px] text-xs" value="" aria-label={`Set one teacher for every division of ${s.name}`} onChange={(e) => e.target.value && setRow(s, e.target.value)}><option value="">Same for all…</option>{facultyOptions(s)}</Select></td>
                 </tr>))}
+              </Fragment>)}
             </tbody>
           </table>
         </div>
