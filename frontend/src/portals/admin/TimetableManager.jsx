@@ -21,6 +21,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSearchParams } from 'react-router-dom';
 import { cn, WEEKDAYS } from '@/lib/utils';
 import { moveDraftSession } from '@/lib/timetableDraft';
+import { readPreview, writePreview } from '@/lib/previewStorage';
 import { PublishedBlockEditor } from '@/components/PublishedBlockEditor';
 import { PreviewQuotas } from '@/components/PreviewQuotas';
 
@@ -42,6 +43,7 @@ export default function TimetableManager() {
   const [draftMode, setDraftMode] = useState(false);
   const [draftRevision, setDraftRevision] = useState(null);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [hydratedKey,setHydratedKey]=useState(null);
   const [checkedReport, setCheckedReport] = useState(null);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
@@ -57,6 +59,9 @@ export default function TimetableManager() {
   const changeClass = (department, semester, mode = semesterMode) => {
     setSharedPreview(null);
     setPreview(null);
+    setDraftMode(false);
+    setDraftDirty(false);
+    setNeedsReview(false);
     const allowed = mode === 'odd' ? [1, 3, 5, 7] : mode === 'even' ? [2, 4, 6, 8] : [1, 2, 3, 4, 5, 6, 7, 8];
     const options = (classes.data || []).filter(c => allowed.includes(c.semester));
     const next = options.find(c => c.deptId === department && c.semester === semester)
@@ -64,11 +69,38 @@ export default function TimetableManager() {
     setClsKey(next ? `${next.deptId}-${next.semester}` : '');
   };
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
-  useEffect(() => { setPreview(null); setDraftMode(false); setSel(null); setCheckedReport(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
+  useEffect(() => { setSel(null); setCheckedReport(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
   useEffect(() => {
     if (!sharedPreview || !cls) return;
     setPreview(sharedPreview.previews.find(p => p.deptId === cls.deptId && p.semester === cls.semester) || null);
   }, [sharedPreview, clsKey]); // eslint-disable-line
+
+  const previewKey=user?.id ? 'timetable:'+user.id : null;
+  useEffect(()=>{
+    if (!previewKey || !classes.data || hydratedKey===previewKey) return;
+    let active=true;
+    readPreview(previewKey).then(snapshot=>{
+      if (!active) return;
+      if (snapshot?.clsKey && classes.data.some(c=>c.deptId+'-'+c.semester===snapshot.clsKey) &&
+          (snapshot.preview || snapshot.sharedPreview)) {
+        setSemesterMode(snapshot.semesterMode || 'separate');
+        setClsKey(snapshot.clsKey);
+        setSharedPreview(snapshot.sharedPreview || null);
+        setPreview(snapshot.preview || null);
+        setDraftMode(!!snapshot.draftMode);
+        setDraftRevision(snapshot.draftRevision ?? null);
+        setDraftDirty(!!snapshot.draftDirty);
+        setNeedsReview(!!snapshot.needsReview);
+        setTab('schedule');
+      }
+    }).catch(()=>{}).finally(()=>{if(active) setHydratedKey(previewKey);});
+    return ()=>{active=false;};
+  },[previewKey,classes.data,hydratedKey]);
+  useEffect(()=>{
+    if (!previewKey || hydratedKey!==previewKey) return;
+    const snapshot=preview || sharedPreview ? {clsKey,semesterMode,preview,sharedPreview,draftMode,draftRevision,draftDirty,needsReview} : null;
+    writePreview(previewKey,snapshot).catch(()=>toast.error('Browser could not save the preview for refresh.'));
+  },[previewKey,hydratedKey,clsKey,semesterMode,preview,sharedPreview,draftMode,draftRevision,draftDirty,needsReview]); // eslint-disable-line
 
   const saved = useQuery({ queryKey: ['tt', 'slots', divId], queryFn: () => api.get('/timetable/slots', { divisionId: divId }), enabled: !!divId });
   const subjects = useQuery({ queryKey: ['tt', 'subjects', clsKey], queryFn: () => api.get('/timetable/subjects', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls });
@@ -236,7 +268,7 @@ export default function TimetableManager() {
       </p>}
       {sharedPreview && <Card className="mb-4"><CardContent className="space-y-3 pt-4">
         <div className="flex items-center justify-between gap-2"><p className="font-medium">Shared preview · {sharedPreview.mode} semesters</p>
-          <Button variant="outline" size="sm" onClick={() => { setSharedPreview(null); setPreview(null); }}>Discard all</Button></div>
+          <Button variant="outline" size="sm" onClick={() => { setSharedPreview(null); setPreview(null); setDraftMode(false); setDraftDirty(false); }}>Discard all</Button></div>
         <p className="text-xs text-muted-foreground">Faculty and room reservations are shared across these classes. This preview is read-only and has not been published.</p>
         <div className="flex flex-wrap gap-2">{sharedPreview.previews.map(p => <Button key={`${p.deptId}-${p.semester}`} size="sm"
           variant={clsKey === `${p.deptId}-${p.semester}` ? 'default' : 'outline'}
@@ -270,13 +302,14 @@ export default function TimetableManager() {
 
         {preview && (
           <Card className="mb-4 border-accent/60 bg-accent/10"><CardContent className="flex flex-wrap items-center justify-between gap-3">
-            <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
+            <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not published</p>
+              <p className="text-xs text-muted-foreground">Kept in this browser across refreshes. Save draft to keep it on the server.</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
               <Button variant="outline" disabled={saveDraft.isPending || storedDraft.isLoading} onClick={() => {
                 if (!storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
               }}>Save draft</Button>
-              <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null);}}><X className="h-4 w-4" />Discard</Button>
+              <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false);}}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => sharedPreview ? generateSet.mutate() : gen.mutate({ commit: false })} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
               <Button disabled={!!sharedPreview || draftMode || needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
