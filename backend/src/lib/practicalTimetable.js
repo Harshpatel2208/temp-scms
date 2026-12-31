@@ -239,7 +239,7 @@ export function quotaReport(lessons, slots) {
     const matching = slots.filter(s=>s.divisionId===l.divisionId && s.subjectId===l.subjectId);
     const theory = matching.filter(s=>s.sessionType === 'theory').length;
     const batches = l.labHours ? Array.from({length:l.kind==='elective' ? (l.batchCount||1) : 3},(_,i)=>i) : [];
-    return {divisionId:l.divisionId,subjectId:l.subjectId,theory:{required:l.requiredTheory ?? l.count,scheduled:theory},
+    return {divisionId:l.divisionId,subjectId:l.subjectId,kind:l.kind,theory:{required:l.requiredTheory ?? l.count,scheduled:theory},
       labs:batches.map(i=>{
         const batch=matching.filter(s=>s.sessionType==='lab' &&
           s.batchKey===(l.kind==='elective' ? `E${l.subjectId}-${i+1}` : `${l.semester || ''}${l.divisionName || ''}${i+1}`));

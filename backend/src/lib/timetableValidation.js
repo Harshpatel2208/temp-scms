@@ -10,11 +10,12 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
   const capacityWarnings = [];
   const seenSessions = new Set();
   const byTime = new Map();
-  const missingTheory = [], missingLabs = [];
+  const missingTheory = [], electiveTheoryWarnings = [], missingLabs = [];
   const lessonFor = (divisionId,subjectId) => lessons.find(x=>x.divisionId===divisionId && x.subjectId===subjectId);
   const teacherName = (divisionId,subjectId) => lessonFor(divisionId,subjectId)?.professorName || null;
   for (const q of quotas) {
-    if (q.theory.scheduled !== q.theory.required) missingTheory.push({divisionId:q.divisionId,subjectId:q.subjectId,
+    if (q.theory.scheduled !== q.theory.required) (q.kind==='elective' && q.theory.scheduled<q.theory.required
+      ? electiveTheoryWarnings : missingTheory).push({divisionId:q.divisionId,subjectId:q.subjectId,
       professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
       missing:Math.max(0,q.theory.required-q.theory.scheduled), excess:Math.max(0,q.theory.scheduled-q.theory.required)});
     for (const b of q.labs) if (b.scheduled !== b.required)
@@ -60,7 +61,7 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
     byTime.set(timeKey,peers);
   }
   const hardCount=Object.values(conflicts).reduce((n,x)=>n+x.length,0);
-  return { theory:{complete:!missingTheory.length,missing:missingTheory}, practical:{complete:!missingLabs.length,missing:missingLabs},
+  return { theory:{complete:!missingTheory.length,missing:missingTheory,warnings:electiveTheoryWarnings}, practical:{complete:!missingLabs.length,missing:missingLabs},
     workload:{valid:!workloadWarnings.length,warnings:workloadWarnings},
     fixedClassrooms:{valid:!fixedViolations.length,violations:fixedViolations},
     laboratoryCapacity:{valid:!capacityWarnings.length,warnings:capacityWarnings},

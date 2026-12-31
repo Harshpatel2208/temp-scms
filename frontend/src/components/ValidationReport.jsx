@@ -34,6 +34,10 @@ export function ValidationReport({ report, subjects, divisions }) {
     <div className="flex items-center justify-between gap-2"><p className="font-semibold">Timetable validation report</p>
       <Badge tone={report.canApply?'success':'danger'}>{report.canApply?'Requirements met':'Apply blocked'}</Badge></div>
     {report.quotaMismatch && <p className="text-xs text-destructive">Scheduled periods differ from the required totals. Correct the draft before publishing.</p>}
+    {!!report.theory.warnings?.length && <div className="rounded border border-amber-400/50 bg-amber-100 p-2 text-xs text-amber-950">
+      <p className="font-medium">Elective theory warnings · publishing allowed</p>
+      {report.theory.warnings.map((w,i)=><p key={i}>{describe(w)} · {w.missing} period(s) missing</p>)}
+    </div>}
     {rows.map(([name,status,details])=><div key={name} className="border-t pt-2 text-sm">
       <div className="flex justify-between gap-2"><span>{name}</span><span className={status==='Warning'?'text-yellow-700':status==='Incomplete'||status==='Violation'?'text-destructive':'text-success'}>{status}</span></div>
       {details.map((d,i)=><p key={i} className="mt-1 text-xs text-muted-foreground">{describe(d)} {d.reason ? `· ${d.reason}` : ''} {d.missing ? `· ${d.missing} period(s) missing` : ''} {d.excess ? `· ${d.excess} extra period(s)` : ''} {d.batchSize ? `· ${d.batchSize} / ${d.capacity} seats` : ''}</p>)}

@@ -3,6 +3,7 @@ import { Check, AlertTriangle } from 'lucide-react';
 import { WEEKDAYS } from '@/lib/utils';
 
 function issueType(item) {
+  if (item.advisory) return 'Elective theory warning';
   const reason = (item.reason || '').toLowerCase();
   if (reason.includes('elective options need a shared free slot')) return 'Elective group needs a shared slot';
   if (reason.includes('no assigned professor') || reason.includes('no assigned faculty')) return 'Faculty not assigned';
@@ -30,13 +31,17 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision, onS
   const warnings = preview.workloadWarnings?.length || 0;
   const capacity = report?.laboratoryCapacity?.warnings?.length || 0;
   return <div className="space-y-2 text-xs">
-    {report?.canApply && !preview.unplaced?.length
-      ? <p className="flex items-center gap-1 text-success"><Check className="h-4 w-4" /> Ready to publish</p>
+    {report?.canApply && !preview.unplaced?.some(u=>!u.advisory)
+      ? <p className={preview.unplaced?.length ? "flex items-center gap-1 text-warning" : "flex items-center gap-1 text-success"}>
+          {preview.unplaced?.length ? <AlertTriangle className="h-4 w-4" /> : <Check className="h-4 w-4" />}
+          {preview.unplaced?.length ? 'Publish allowed · elective theory needs review' : 'Ready to publish'}</p>
       : <p className="flex items-center gap-1 font-medium text-destructive"><AlertTriangle className="h-4 w-4" /> Apply blocked</p>}
     {[...groups.values()].some(g => g.type === 'Lab unavailable') &&
       <p className="text-muted-foreground">Check available lab rooms in Timetable Setup → Rooms.</p>}
     {[...groups.values()].some(g => g.type === 'Elective group needs a shared slot') &&
       <p className="text-muted-foreground">Check that each option has a different faculty member available at the same time.</p>}
+    {[...groups.values()].some(g => g.type === 'Elective theory warning') &&
+      <p className="text-warning">Elective theory periods remain unplaced. You can publish the scheduled periods now.</p>}
     {[...groups.values()].some(g => g.type === 'Faculty not assigned') &&
       <p className="text-muted-foreground">Assign faculty in Who teaches what.</p>}
     {[...groups.values()].map(g => <div key={g.type} className="rounded-md border p-2">

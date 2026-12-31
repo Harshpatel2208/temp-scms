@@ -316,7 +316,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const quotas = quotaReport(lessons.map(l => ({...l,
     requiredTheory: subjects.find(s=>s.id===l.subjectId).lectureHours
   })), [...lockedHere, ...result.slots]);
-  for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,theory:{required:u.missing,scheduled:0},
+  for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,kind:subjects.find(s=>s.id===u.subjectId)?.kind,theory:{required:u.missing,scheduled:0},
     labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
   const warnings = await evaluateWorkload(c, { slots: [...fixed, ...result.slots],
     affected: [...lockedHere, ...result.slots], config: cfg });
@@ -340,16 +340,19 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     report.hardCount += roomConflicts.length;
     report.canApply = false;
   }
-  if (commit && (!report.canApply || result.unplaced.length || unplannable.length))
+  const electiveTheory = u => !u.batchKey && subjectById.get(u.subjectId)?.kind==='elective';
+  const blockingUnplaced=result.unplaced.some(u=>!electiveTheory(u)) ||
+    unplannable.some(u=>!electiveTheory(u) || u.labHours>0);
+  if (commit && (!report.canApply || blockingUnplaced))
     throw new HttpError(409, 'Resolve mandatory requirements and hard conflicts before applying', {code:'TIMETABLE_INVALID',details:report});
   if (commit && (warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
     throw new HttpError(409, 'Confirm timetable warnings before applying', { code: 'TIMETABLE_WARNINGS', details:report });
   const unplaced = [
     ...unplannable.flatMap(u=>[
-      ...(u.missing>0?[{...u,type:'theory',missing:u.missing}]:[]),
+      ...(u.missing>0?[{...u,type:'theory',missing:u.missing,advisory:electiveTheory(u)}]:[]),
       ...(u.labHours>0?Array.from({length:u.batchCount},(_,i)=>({divisionId:u.divisionId,subjectId:u.subjectId,batchKey:`Batch ${i+1}`,type:'lab',missing:u.labHours,reason:u.reason})):[]),
     ]),
-    ...result.unplaced.map((u) => ({ ...u, type:u.batchKey?'lab':'theory', professorName:professorById.get(u.professorId),
+    ...result.unplaced.map((u) => ({ ...u, type:u.batchKey?'lab':'theory', advisory:electiveTheory(u), professorName:professorById.get(u.professorId),
       divisionName:divisionById.get(u.divisionId)?.name, subjectCode:subjectById.get(u.subjectId)?.code }))
   ];
 
@@ -462,12 +465,19 @@ export async function publishDraft(c, { deptId, semester, revision, userId, ackn
     professorId:auto.get(`${s.id}|${d.id}`) || teacherOf(s,d.id)?.professorId,
   })));
   const quotas=quotaReport(lessons,all);
-  const quotaMismatch=quotas.some(q=>q.theory.scheduled!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
-    all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !== q.theory.required+q.labs.reduce((n,b)=>n+b.required,0));
+  const quotaMismatch=quotas.some(q=>{
+    const electiveShortage=q.kind==='elective' ? Math.max(0,q.theory.required-q.theory.scheduled) : 0;
+    return q.theory.scheduled+electiveShortage!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
+      all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !==
+        q.theory.required-electiveShortage+q.labs.reduce((n,b)=>n+b.required,0);
+  });
   if (quotaMismatch && !validateOnly)
     throw conflict('The draft does not contain exactly the required periods for every subject and batch.');
-  for (const a of splits) if (all.filter(s=>s.subjectId===a.subject_id && s.divisionId===a.division_id && s.sessionType==='theory' && s.professorId===a.professor_id).length!==a.periods)
-    throw conflict('Theory faculty allocations changed. Generate a new draft.');
+  for (const a of splits) {
+    const count=all.filter(s=>s.subjectId===a.subject_id && s.divisionId===a.division_id && s.sessionType==='theory' && s.professorId===a.professor_id).length;
+    if (count!==a.periods && !(subMap.get(a.subject_id)?.kind==='elective' && count<a.periods))
+      throw conflict('Theory faculty allocations changed. Generate a new draft.');
+  }
   const batches=(await c.query(`SELECT id,division_id,subject_id,batch_number FROM practical_batches
     WHERE division_id=ANY($1::int[]) OR (division_id IS NULL AND subject_id=ANY($2::int[]))`,[scopeIds,subjects.map(s=>s.id)])).rows;
   const sessions=new Map();

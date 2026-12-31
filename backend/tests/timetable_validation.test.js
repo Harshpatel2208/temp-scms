@@ -36,6 +36,17 @@ test('weekly quotas reject extra theory and lab periods as well as shortages',()
  assert.equal(exact.canApply,true);
 });
 
+test('missing elective theory is advisory while core, excess and lab quotas still block',()=>{
+ const base={slots:[],scopeIds:[1],divisions:[{id:1}],rooms:[],lessons:[]};
+ const q={divisionId:1,subjectId:2,kind:'elective',theory:{required:3,scheduled:1},labs:[]};
+ const report=timetableValidation({...base,quotas:[q]});
+ assert.equal(report.canApply,true);
+ assert.equal(report.theory.warnings[0].missing,2);
+ assert.equal(timetableValidation({...base,quotas:[{...q,kind:'core'}]}).canApply,false);
+ assert.equal(timetableValidation({...base,quotas:[{...q,theory:{required:3,scheduled:4}}]}).canApply,false);
+ assert.equal(timetableValidation({...base,quotas:[{...q,labs:[{batchNumber:1,required:2,scheduled:0}]}]}).canApply,false);
+});
+
 test('overload alternatives exclude busy and unavailable teachers',()=>{
  const slots=[{divisionId:1,subjectId:1,professorId:'p',weekday:1,period:1},
   {divisionId:1,subjectId:1,professorId:'p',weekday:2,period:1},

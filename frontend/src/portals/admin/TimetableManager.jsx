@@ -342,14 +342,14 @@ export default function TimetableManager() {
           <Card className="mb-4 border-accent/60 bg-accent/10"><CardContent className="flex flex-wrap items-center justify-between gap-3">
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not published</p>
               <p className="text-xs text-muted-foreground">Kept in this browser across refreshes. Save draft to keep it on the server.</p>
-              <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
+              <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · review unplaced periods in Smart assistant' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
               <Button variant="outline" disabled={saveDraft.isPending || storedDraft.isLoading} onClick={() => {
                 if (!storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
               }}>Save draft</Button>
               <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false);}}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => sharedPreview ? generateSet.mutate() : gen.mutate({ commit: false })} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
-              <Button disabled={!!sharedPreview || draftMode || needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
+              <Button disabled={!!sharedPreview || draftMode || needsReview || gen.isPending || !preview.report?.canApply || preview.unplaced.some(u=>!u.advisory)} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
