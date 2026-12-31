@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generatePracticalTimetable, quotaReport } from '../src/lib/practicalTimetable.js';
+
+test('bounded practical retries retain deterministic placement and report impossible demand',()=>{
+  const options={divisions:[{id:1,size:60}],lessons:[{divisionId:1,divisionName:'A',semester:3,
+    subjectId:1,professorId:'p',count:1,labHours:2,size:60}],rooms:[],
+    config:{periodsPerDay:4,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2]},seed:42};
+  const a=generatePracticalTimetable(options), b=generatePracticalTimetable(options);
+  const positions=r=>r.slots.map(({weekday,period,subjectId,batchKey})=>({weekday,period,subjectId,batchKey}));
+  assert.deepEqual(positions(a),positions(b));
+  assert.ok(a.unplaced.length>=3);
+});
 test('practicals use paired periods on distinct days per batch', () => {
   const lessons=[{divisionId:1,divisionName:'C',semester:7,subjectId:1,professorId:'p',count:2,labHours:4,size:75}];
   const rooms=[{id:1,room_type:'CLASSROOM',capacity:80},...Array.from({length:3},(_,i)=>({id:i+2,room_type:'COMPUTER_LAB',capacity:25}))];

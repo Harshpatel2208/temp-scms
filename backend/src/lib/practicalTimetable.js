@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG } from './timetable.js';
+import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG, rng } from './timetable.js';
 import { balancedBatches } from './timetableHours.js';
 import { alternative, divisionConflict, lessonLookup } from './electiveScheduling.js';
 
@@ -66,7 +66,19 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
 }
 
 /** Schedule practicals in consecutive period pairs, then fill remaining periods with theory. */
-export function generatePracticalTimetable({ divisions, lessons, theoryLessons = lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1, facultyOnly = false }) {
+export function generatePracticalTimetable(options) {
+  let best = generatePracticalAttempt(options);
+  const missing = r => r.unplaced.reduce((n,x)=>n+(x.missing || 0),0);
+  // A bounded search gives difficult practical rotations another ordering.
+  // Keep the best valid result and never relax a hard constraint.
+  for (let attempt=1; attempt<3 && missing(best)>0; attempt++) {
+    const candidate=generatePracticalAttempt({...options,attempt,seed:(options.seed || 1)+attempt});
+    if (missing(candidate)<missing(best) || (missing(candidate)===missing(best) && candidate.cost<best.cost)) best=candidate;
+  }
+  return best;
+}
+
+function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1, facultyOnly = false, attempt = 0 }) {
   const periods = buildPeriods(config);
   const slots = [];
   const occupied = [...fixed];
@@ -94,6 +106,13 @@ export function generatePracticalTimetable({ divisions, lessons, theoryLessons =
   missing.push(...invalidLocked);
   // Interleave batches so that distinct subjects can run in parallel.
   tasks.sort((a,b) => a.batchKey.localeCompare(b.batchKey) || a.subjectId-b.subjectId);
+  if (attempt) {
+    const random=rng(seed);
+    for (let i=tasks.length-1;i>0;i--) {
+      const j=Math.floor(random()*(i+1));
+      [tasks[i],tasks[j]]=[tasks[j],tasks[i]];
+    }
+  }
   for (const t of tasks) {
     let chosen = null;
     const grouped = t.kind==='elective' && t.groupId != null && t.pickCount===1;
