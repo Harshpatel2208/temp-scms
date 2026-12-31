@@ -29,6 +29,7 @@ export default function TimetableManager() {
   const { user } = useAuth(); const [params] = useSearchParams();
   const classes = useQuery({ queryKey: ['tt', 'classes'], queryFn: () => api.get('/timetable/classes'), retry: false });
   const [clsKey, setClsKey] = useState('');
+  const [semesterMode, setSemesterMode] = useState('separate');
   const [tab, setTab] = useState(() => params.get('tab') === 'teachers' ? 'teachers' : 'schedule');
   const [assignmentView, setAssignmentView] = useState(false);
   const [divId, setDivId] = useState(null);
@@ -40,6 +41,16 @@ export default function TimetableManager() {
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
 
   const cls = classes.data?.find((c) => `${c.deptId}-${c.semester}` === clsKey);
+  const semesterNumbers = semesterMode === 'odd' ? [1, 3, 5, 7] : semesterMode === 'even' ? [2, 4, 6, 8] : [1, 2, 3, 4, 5, 6, 7, 8];
+  const availableClasses = (classes.data || []).filter(c => semesterNumbers.includes(c.semester));
+  const departments = [...new Map((classes.data || []).map(c => [c.deptId, c])).values()];
+  const changeClass = (department, semester, mode = semesterMode) => {
+    const allowed = mode === 'odd' ? [1, 3, 5, 7] : mode === 'even' ? [2, 4, 6, 8] : [1, 2, 3, 4, 5, 6, 7, 8];
+    const options = (classes.data || []).filter(c => allowed.includes(c.semester));
+    const next = options.find(c => c.deptId === department && c.semester === semester)
+      || options.find(c => c.deptId === department) || options[0];
+    setClsKey(next ? `${next.deptId}-${next.semester}` : '');
+  };
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
   useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
 
@@ -129,10 +140,29 @@ export default function TimetableManager() {
     <>
       <PageHeader title="Timetable manager" description="Schedule subjects and faculty and set classrooms per division."
         actions={<>
-          <Select value={clsKey} onChange={(e) => setClsKey(e.target.value)} className="w-56" aria-label="Class">{classes.data.map((c) => <option key={`${c.deptId}-${c.semester}`} value={`${c.deptId}-${c.semester}`}>{c.deptCode} · Semester {c.semester}</option>)}</Select>
-          <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate preview</Button>
+          <Select value={semesterMode} className="w-44" aria-label="Semester mode" onChange={e => {
+            const mode = e.target.value;
+            setSemesterMode(mode);
+            setPreview(null);
+            setSel(null);
+            changeClass(cls?.deptId, cls?.semester, mode);
+          }}>
+            <option value="separate">Separate Semester</option>
+            <option value="even">Even Semester</option>
+            <option value="odd">Odd Semester</option>
+          </Select>
+          <Select className="w-28" aria-label="Department" value={cls?.deptId ?? ''} onChange={e => changeClass(Number(e.target.value), cls?.semester)}>
+            {departments.map(c => <option key={c.deptId} value={c.deptId}>{c.deptCode}</option>)}
+          </Select>
+          <Select className="w-36" aria-label="Semester" value={cls?.semester ?? ''} onChange={e => changeClass(cls?.deptId, Number(e.target.value))}>
+            {semesterNumbers.map(n => <option key={n} value={n} disabled={!availableClasses.some(c => c.deptId === cls?.deptId && c.semester === n)}>Semester {n}</option>)}
+          </Select>
+          <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate {semesterMode === 'separate' ? 'preview' : 'selected semester preview'}</Button>
         </>} />
 
+      {semesterMode !== 'separate' && <p className="mb-3 text-sm text-muted-foreground">
+        {semesterMode === 'odd' ? 'Odd' : 'Even'} semesters · {semesterNumbers.join(', ')} · {departments.length} departments
+      </p>}
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'schedule', label: 'Timetable', icon: Wand2 }, { value: 'teachers', label: 'Who teaches what', icon: Users }]} />
       {tab === 'teachers' ? (user?.role === 'admin' ? <div className="space-y-3">
         <Button variant="outline" onClick={() => setAssignmentView(v => !v)}>{assignmentView ? 'Show faculty directory' : 'Edit division assignments'}</Button>
