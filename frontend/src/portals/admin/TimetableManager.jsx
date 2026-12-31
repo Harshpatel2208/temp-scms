@@ -164,7 +164,17 @@ export default function TimetableManager() {
       return api.post('/timetable/draft', {deptId:cls.deptId,semester:cls.semester,
         revision:draftMode ? draftRevision : storedDraft.data?.revision ?? null, payload:{seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}});
     },
-    onSuccess: (result) => { setCheckedReport(null); if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success(result.saved ? `${result.saved.length} semester drafts saved.` : 'Draft saved.'); qc.invalidateQueries({queryKey:['tt','draft']}); }, onError:err,
+    onSuccess: (result) => {
+      setCheckedReport(null);
+      if (result.revision != null) {
+        setDraftMode(true);
+        setDraftRevision(result.revision);
+      }
+      setDraftDirty(false);
+      setSel(null);
+      toast.success(result.saved ? `${result.saved.length} semester drafts saved.` : 'Draft saved.');
+      qc.invalidateQueries({queryKey:['tt','draft']});
+    }, onError:err,
   });
   const validateDraft = useMutation({
     mutationFn: () => api.post('/timetable/draft/validate', {deptId:cls.deptId,semester:cls.semester,revision:storedDraft.data.revision}),
