@@ -27,16 +27,36 @@ const Del = ({ onClick }) => <Button size="sm" variant="ghost" onClick={onClick}
 
 function Departments() {
   const { q, create, remove } = useResource('departments', '/admin/departments');
+  const qc=useQueryClient(), toast=useToast();
+  const [purgeId,setPurgeId]=useState(null), [confirmation,setConfirmation]=useState('');
+  const preview=useQuery({queryKey:['admin','department-purge',purgeId],
+    queryFn:()=>api.get('/admin/departments/'+purgeId+'/purge-preview'),enabled:!!purgeId});
+  const purge=useMutation({mutationFn:()=>api.post('/admin/departments/'+purgeId+'/purge',{confirmation}),
+    onSuccess:()=>{setPurgeId(null);setConfirmation('');qc.invalidateQueries();toast.success('Department and associated records deleted');},
+    onError:e=>toast.error(e.message)});
   const [open, setOpen] = useState(false); const [f, setF] = useState({ code: '', name: '' });
   const cols = useMemo(() => [
     { header: 'Code', accessorKey: 'code', cell: ({ getValue }) => <Badge tone="primary">{getValue()}</Badge> }, { header: 'Name', accessorKey: 'name' },
-    { id: 'a', header: '', meta: { className: 'text-right' }, cell: ({ row: { original: r } }) => <Del onClick={() => confirm(`Delete ${r.name}? This fails if students or subjects use it.`) && remove.mutate(r.id)} /> },
+    { id: 'a', header: '', meta: { className: 'text-right' }, cell: ({ row: { original: r } }) =>
+      <Button size="sm" variant="outline" onClick={()=>{setConfirmation('');setPurgeId(r.id);}}><Trash2 className="h-3.5 w-3.5 text-destructive" />Delete department data</Button> },
   ], [remove]);
   return (<>
     <DataTable columns={cols} data={q.data} loading={q.isLoading} toolbar={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />Department</Button>} />
     <Dialog open={open} onClose={() => setOpen(false)} title="New department" footer={<Button loading={create.isPending} disabled={!f.code || !f.name} onClick={() => create.mutate(f, { onSuccess: () => { setOpen(false); setF({ code: '', name: '' }); } })}>Create</Button>}>
       <div className="space-y-4"><Field label="Code" hint="2-8 letters/digits, used in enrollment numbers"><Input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} maxLength={8} /></Field><Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field></div>
-    </Dialog></>);
+    </Dialog>
+    <Dialog open={!!purgeId} onClose={()=>{setPurgeId(null);setConfirmation('');}} title="Delete department and data"
+      footer={<Button variant="destructive" loading={purge.isPending}
+        disabled={!preview.data || confirmation!==preview.data.department.code}
+        onClick={()=>purge.mutate()}>Permanently delete</Button>}>
+      {preview.isLoading ? <p>Loading department details…</p> : preview.error ? <p className="text-destructive">{preview.error.message}</p> : preview.data && <div className="space-y-3">
+        <p className="font-medium">{preview.data.department.name} ({preview.data.department.code})</p>
+        <p className="text-sm">{preview.data.counts.students} students · {preview.data.counts.faculty} faculty · {preview.data.counts.assistants} lab assistants · {preview.data.counts.subjects} subjects · {preview.data.counts.divisions} divisions</p>
+        <p className="text-sm text-destructive">This permanently deletes the department, its accounts, academic records, attendance, fees and payroll records. Other departments' sessions taught by these faculty may also be removed.</p>
+        <Field label="Type the department code to confirm"><Input value={confirmation} onChange={e=>setConfirmation(e.target.value)} autoComplete="off" /></Field>
+      </div>}
+    </Dialog>
+  </>);
 }
 
 const KIND = { internal: 'Internal test', midterm: 'Mid-Sem', endsem: 'University (Final)', practical: 'Practical' };

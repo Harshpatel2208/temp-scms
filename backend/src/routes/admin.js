@@ -9,6 +9,7 @@ import { validate, idParam, uuidParam, strictObj, dateStr, timeStr, pageQuery } 
 import { createUser, verifyUsers, resetTempPassword } from '../services/onboardingService.js';
 import { getSettings, updateSettings, requireModule, saveImage, getGrading } from '../services/themeService.js';
 import { allocateSeats } from '../lib/academics.js';
+import { departmentPurgePreview, purgeDepartment } from '../services/departmentPurgeService.js';
 
 const r = Router();
 r.use(authenticate(), requireRole('admin'), userLimiter);
@@ -345,6 +346,16 @@ r.delete('/departments/:id', validate({ params: idParam }), asyncHandler(async (
   if (!rowCount) throw notFound();
   res.json({ ok: true });
 }));
+r.get('/departments/:id/purge-preview', validate({params:idParam}), asyncHandler(async (req,res) => {
+  res.json(await departmentPurgePreview({query},req.params.id));
+}));
+r.post('/departments/:id/purge', validate({params:idParam,body:strictObj({confirmation:z.string().max(8)})}),
+  asyncHandler(async (req,res) => {
+    const result=await withTransaction(c=>purgeDepartment(c,req.params.id,req.body.confirmation));
+    result.deletedUserIds.forEach(invalidateAuthCache);
+    await audit(req.user.id,'department.purge','department',req.params.id,result.counts);
+    res.json({department:result.department,counts:result.counts});
+  }));
 
 r.get(
   '/subjects',
