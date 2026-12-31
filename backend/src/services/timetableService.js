@@ -145,6 +145,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const fixed = fixedRes.rows;
   const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
   const candidates = (await c.query(`SELECT u.id,u.full_name AS name,pp.dept_id AS "deptId",
+    ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS "expertiseIds",
     COALESCE(pp.weekly_workload_hours,18) AS "limit" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id
     WHERE u.role='professor' AND u.status='active' AND pp.dept_id=$1 ORDER BY u.id`, [deptId])).rows;
   const eligibleIds = new Set(candidates.map(p=>p.id));

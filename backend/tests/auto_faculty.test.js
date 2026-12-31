@@ -1,6 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assignUnallocatedFaculty} from '../src/lib/autoFaculty.js';
+
+test('uses subject expertise to break equal workload ties within the department', () => {
+  const candidates = [
+    { id: 'a', deptId: 1, limit: 30, expertiseIds: [] },
+    { id: 'b', deptId: 1, limit: 30, expertiseIds: [7] },
+    { id: 'c', deptId: 2, limit: 30, expertiseIds: [7] },
+  ];
+  const assignments = assignUnallocatedFaculty({
+    candidates, demands: [{ subjectId: 7, divisionId: 1, deptId: 1, hours: 3 }],
+  });
+  assert.equal(assignments[0].professorId, 'b');
+});
 test('assigns the smaller load in the same department and respects limits',()=>{
  const candidates=[{id:'x',deptId:1,limit:100},{id:'y',deptId:1,limit:100},{id:'z',deptId:2,limit:100}];
  const demands=[{subjectId:1,divisionId:1,deptId:1,hours:3}];
