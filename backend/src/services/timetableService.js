@@ -1,14 +1,11 @@
 // DB orchestration for the timetable module. Every function takes a pg client/pool (`c`) so it can run
 // inside a transaction (generation under an advisory lock) or from scripts (db-init seeding).
 import { z } from 'zod';
-import { generatePracticalTimetable, quotaReport } from '../lib/practicalTimetable.js';
-import { timetableValidation } from '../lib/timetableValidation.js';
 import { weeklyWorkload } from '../lib/timetableHours.js';
-import { assignUnallocatedFaculty } from '../lib/autoFaculty.js';
 import { evaluateWorkload } from './workloadService.js';
 import { HttpError, badRequest, forbidden, notFound, conflict } from '../utils.js';
 import {
-  DEFAULT_CONFIG, buildPeriods, periodsOnDay, validDayPeriod, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, suggestMoves,
+  DEFAULT_CONFIG, buildPeriods, periodsOnDay, validDayPeriod, availabilityFromRows, validatePlacement, analyzeTimetable, suggestMoves,
   previewAvailabilityImpact, toMin, isAvailable,
 } from '../lib/timetable.js';
 
@@ -91,6 +88,19 @@ const SLOT_SELECT = `
 
 export async function listSlots(c, where = 'TRUE', params = []) {
   const { rows } = await c.query(`${SLOT_SELECT} WHERE ${where} ORDER BY t.weekday, t.period`, params);
+  if((await c.query("SELECT to_regclass('generator_sessions') present")).rows[0].present){
+    const professor=where.includes('t.professor_id');
+    const filter=professor?"assignment->'facultyIds' ? $1::text":where.replaceAll('t.division_id','division_id');
+    const extra=await c.query('SELECT id,slots FROM generator_sessions WHERE '+filter+' ORDER BY id',params);
+    const seen=new Set();
+    for(const record of extra.rows)for(const slot of record.slots){
+      const key=slot.offeringId+'/'+slot.period;
+      if(professor&&seen.has(key))continue;
+      seen.add(key);
+      rows.push({...slot,id:'shared-'+record.id+'-'+slot.period,...(professor?{professorId:params[0]}:{})});
+    }
+    rows.sort((a,b)=>a.weekday-b.weekday||a.period-b.period);
+  }
   return rows;
 }
 const loadRooms = async (c) => (await c.query('SELECT r.id, r.name, r.capacity, r.room_type, ARRAY(SELECT subject_id FROM lab_subjects ls WHERE ls.room_id=r.id) AS "subjectIds" FROM rooms r WHERE r.is_available ORDER BY r.name')).rows;
@@ -129,401 +139,49 @@ function makeMaps(divisions, subjects, professorsRows = []) {
   };
 }
 
-/* ------------------------------ generation -------------------------------- */
-/**
- * Generates (and optionally saves) timetables for every division of one class.
- * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
- * managers cannot generate against stale data at the same time).
- */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [], expectedAutoAssignments, sharedReservations = null }) {
-  if (commit && sharedReservations) throw badRequest('Shared previews must be revalidated before publishing.');
-  if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
-  const cfg = await getConfig(c);
-  const { divisions: all, subjects, teacherOf: originalTeacherOf } = await loadClass(c, deptId, semester);
-  const divisions = divisionIds ? all.filter((d) => divisionIds.includes(d.id)) : all;
-  if (!divisions.length) throw badRequest('No divisions for this class yet — create them first (Divisions tab).');
-  if (divisionIds && divisions.length !== new Set(divisionIds).size) throw badRequest('Unknown division');
-  const scopeIds = divisions.map((d) => d.id);
-
-  const allocations = (await c.query(`SELECT a.*, u.full_name FROM subject_theory_allocations a
-    JOIN subjects s ON s.id=a.subject_id JOIN users u ON u.id=a.professor_id
-    WHERE s.dept_id=$1 AND s.semester=$2`, [deptId, semester])).rows;
-  const rooms = await loadRooms(c);
-  const fixedRes = await
-    c.query(
-      `SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", batch_key AS "batchKey", batch_id AS "batchId", session_id AS "sessionId", locked
-         FROM timetable_slots WHERE division_id <> ALL($1::int[]) OR ($2::boolean AND locked)`, [scopeIds, keepLocked]);
-  const fixed = sharedReservations
-    ? [...fixedRes.rows.filter(s => s.locked || !sharedReservations.scopeIds.has(s.divisionId)), ...sharedReservations.slots.filter(s => s.divisionId !== null)]
-    : fixedRes.rows;
-  const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
-  // Once students have registered for a group in a division, only options
-  // with enrolled students need teaching time. Until then show all options.
-  const electiveGroups = subjects.filter(s=>s.kind==='elective');
-  const registrations = electiveGroups.length ? (await c.query(
-    `SELECT sp.division_id AS "divisionId", r.subject_id AS "subjectId", count(*)::int AS n
-       FROM registrations r JOIN student_profiles sp ON sp.user_id=r.student_id
-       JOIN users u ON u.id=r.student_id AND u.status='active'
-       WHERE r.status='registered' AND sp.division_id=ANY($1::int[]) AND r.subject_id=ANY($2::int[])
-       GROUP BY sp.division_id,r.subject_id`, [scopeIds,electiveGroups.map(s=>s.id)])).rows : [];
-  const enrolled = new Map(registrations.map(r=>[`${r.divisionId}|${r.subjectId}`,r.n]));
-  const selectedGroups = new Set(registrations.filter(r=>electiveGroups.find(s=>s.id===r.subjectId)?.groupId != null).map(r=>
-    `${r.divisionId}|${electiveGroups.find(s=>s.id===r.subjectId).groupId}`));
-  const needsSubject = (s,d) => s.kind!=='elective' || s.groupId == null ||
-    !selectedGroups.has(`${d.id}|${s.groupId}`) || enrolled.has(`${d.id}|${s.id}`) ||
-    lockedHere.some(x=>x.divisionId===d.id && x.subjectId===s.id);
-  const candidates = (await c.query(`SELECT u.id,u.full_name AS name,pp.dept_id AS "deptId",
-    ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS "expertiseIds",
-    COALESCE(pp.weekly_workload_hours,18) AS "limit" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id
-    WHERE u.role='professor' AND u.status='active' AND pp.dept_id=$1 ORDER BY u.id`, [deptId])).rows;
-  const eligibleIds = new Set(candidates.map(p=>p.id));
-  const fixedLoads = new Map(candidates.map(p => [p.id, weeklyWorkload(fixed.filter(s => !scopeIds.includes(s.divisionId)), p.id, p.limit).assigned]));
-  const demands = [];
-  for (const d of divisions) for (const sub of subjects) {
-    if (!needsSubject(sub,d)) continue;
-    if (sub.lectureHours <= 0 && sub.labHours <= 0) continue;
-    const original = originalTeacherOf(sub,d.id);
-    const teacher = original && eligibleIds.has(original.professorId) ? original : null;
-    const split = allocations.filter(a => a.subject_id === sub.id && a.division_id === d.id);
-    if (split.some(a=>!eligibleIds.has(a.professor_id)))
-      throw conflict(`Theory allocation for ${sub.code} must use active faculty from the subject department.`);
-    if (!teacher && original && lockedHere.some(s=>s.subjectId===sub.id && s.divisionId===d.id))
-      throw conflict(`Unlock ${sub.code} in division ${d.name} before replacing its cross-department faculty.`);
-    for (const a of split) fixedLoads.set(a.professor_id,(fixedLoads.get(a.professor_id)||0)+a.periods);
-    demands.push({subjectId:sub.id,divisionId:d.id,deptId,professorId:teacher?.professorId,
-      groupId:sub.groupId,pickCount:sub.pickCount,
-      movable:!split.length && !lockedHere.some(s=>s.subjectId===sub.id && s.divisionId===d.id),
-      hours:(split.length ? 0 : sub.lectureHours)+sub.labHours*(sub.kind==='elective' ? sub.batchCount : 3)});
+import {tsImport} from 'tsx/esm/api';
+const generator=await tsImport('../generator/service.ts',import.meta.url);
+export const policySchema=generator.policySchema;
+export async function generateForClass(c,options){
+  const settings=await getConfig(c);
+  const preview=await generator.preview(c,settings,options);
+  if(options.mode)return preview;
+  const generated=preview.slots.filter(s=>!s.locked);
+  // Reapply edits by identity before the same server-side replay used by saved drafts.
+  for(const [index,pos] of (options.draftPositions||[]).entries()){
+    const slot=generated[index];
+    if(!slot||['divisionId','subjectId','sessionType','batchKey'].some(k=>(slot[k]??null)!==(pos[k]??null)))
+      throw conflict('The preview changed. Generate a new draft.');
+    slot.weekday=pos.weekday;
+    slot.period=pos.period;
+    if(pos.roomId)slot.roomId=pos.roomId;
   }
-  const autoAssignments = assignUnallocatedFaculty({demands,candidates,fixedLoads});
-  if (commit && expectedAutoAssignments) {
-    const keys = rows => rows.map(a=>[a.subjectId,a.divisionId,a.professorId].join('|')).sort().join(',');
-    if (keys(autoAssignments)!==keys(expectedAutoAssignments)) throw conflict('Faculty workloads changed. Recheck the preview before publishing.');
-  }
-  const autoByCell = new Map(autoAssignments.map(a => [a.subjectId+'|'+a.divisionId,a]));
-  const teacherOf = (sub,divisionId) => {
-    const original=originalTeacherOf(sub,divisionId);
-    return autoByCell.get(sub.id+'|'+divisionId) || (original && eligibleIds.has(original.professorId) ? original : null);
-  };
-  const professorIds = [...new Set([...candidates.map(p=>p.id),
-    ...allocations.map(a=>a.professor_id)].filter(Boolean))];
-  const availability = await loadAvailability(c,professorIds.length ? professorIds : null);
-
-  const lessons = [];
-  const unplannable = [];
-  for (const d of divisions) {
-    for (const s of subjects) {
-      if (!needsSubject(s,d)) continue;
-      // Subjects retained for historical transcripts/elective catalogues can
-      // have no current weekly load. They must not create a phantom lecture.
-      if (s.lectureHours <= 0 && s.labHours <= 0) continue;
-      const teacher = teacherOf(s, d.id);
-      if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no available same-department faculty within the weekly limit` }); continue; }
-      const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
-      const size = s.kind === 'elective' ? (enrolled.get(`${d.id}|${s.id}`) ?? 0) : d.size;
-      const theoryHave = lockedHere.filter(x => x.divisionId === d.id && x.subjectId === s.id && x.sessionType !== 'lab').length;
-      lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, groupId: s.groupId, pickCount: s.pickCount, batchCount: s.batchCount, size: s.kind === 'elective' && s.pickCount === 1 && !size ? d.size : size, credits: Number(s.credits) });
+  for(const edit of [...(options.draftMoves||[]),...(options.draftRooms||[])]){
+    const slot=generated[edit.index];
+    if(!slot)throw badRequest('Unknown draft session.');
+    const delta=(edit.period??slot.period)-slot.period;
+    for(const row of generated.filter(s=>s.offeringId===slot.offeringId)){
+      if(edit.weekday!=null){row.weekday=edit.weekday;row.period+=delta;}
+      if(edit.roomId!==undefined)row.roomId=edit.roomId;
     }
   }
-  for (const l of lessons) l.labProfessorIds=candidates.filter(p=>p.expertiseIds.includes(l.subjectId)).map(p=>p.id);
-  const theoryLessons = lessons.flatMap(l => {
-    const split = allocations.filter(a => a.subject_id === l.subjectId && a.division_id === l.divisionId);
-    if (!split.length) return [l];
-    if (split.reduce((n,a) => n+a.periods, 0) !== subjects.find(s => s.id === l.subjectId).lectureHours)
-      throw conflict('Theory allocation no longer matches subject hours. Update the faculty split.');
-    const locked = lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab');
-    const remaining = split.map(a => ({ ...l, professorId: a.professor_id, count: a.periods - locked.filter(x => x.professorId === a.professor_id).length }));
-    if (remaining.some(x => x.count < 0) || remaining.reduce((n,x) => n+x.count, 0) !== l.count)
-      throw conflict('Locked lectures do not match the theory faculty allocation. Review the locked slots.');
-    return remaining;
-  });
-  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed, facultyOnly:!sharedReservations });
-  const electiveIds=subjects.filter(s=>s.kind==='elective' && s.labHours>0).map(s=>s.id);
-  const practicalRows=(await c.query(`SELECT b.id,b.division_id AS "divisionId",b.subject_id AS "subjectId",b.batch_number AS "batchNumber",d.semester,d.name AS "divisionName"
-      FROM practical_batches b LEFT JOIN divisions d ON d.id=b.division_id
-      WHERE b.division_id=ANY($1::int[]) OR (b.division_id IS NULL AND b.subject_id=ANY($2::int[]))`,[scopeIds,electiveIds])).rows;
-  const batchIds=new Map();
-  for(const b of practicalRows){
-    const key=b.divisionId!=null ? `${b.divisionId}|${b.semester}${b.divisionName}${b.batchNumber}` : `E${b.subjectId}|E${b.subjectId}-${b.batchNumber}`;
-    batchIds.set(key,b.id);
+  if(options.draftPositions?.length||options.draftMoves?.length||options.draftRooms?.length){
+    const check=await generator.replay(c,settings,options,preview);
+    if(check.result.unassigned.length)throw conflict('Changed sessions conflict. Review the draft.');
+    preview.assignments=check.result.assignments;
   }
-  result.slots=result.slots.map(x=>{
-    if(x.sessionType!=='lab') return {...x,batchId:null};
-    const key=x.batchKey.startsWith('E') ? `E${x.subjectId}|${x.batchKey}` : `${x.divisionId}|${x.batchKey}`;
-    const batchId=batchIds.get(key);
-    if(!batchId) throw conflict(`Configured practical batch ${x.batchKey} is missing for subject ${x.subjectId}; refresh practical batches before generating`, 'BATCH_NOT_CONFIGURED');
-    return {...x,batchId};
-  });
-  const periods = buildPeriods(cfg);
-  // Reapply the visible draft to the newly generated assignments after settings change.
-  // Match occurrences by lesson identity because generator array indices can change.
-  const positionKey = x => [x.divisionId,x.subjectId,x.sessionType,x.batchKey || ''].join('|');
-  const positionsByLesson = new Map();
-  for (const pos of draftPositions) {
-    if (!positionsByLesson.has(positionKey(pos))) positionsByLesson.set(positionKey(pos),[]);
-    positionsByLesson.get(positionKey(pos)).push(pos);
-  }
-  const restoredRooms = [];
-  for (const [index,slot] of result.slots.entries()) {
-    const pos = positionsByLesson.get(positionKey(slot))?.shift();
-    if (!pos) continue;
-    if (!validDayPeriod(cfg,pos.weekday,pos.period) || !periods.some(p=>p.period===pos.period))
-      throw badRequest('A draft position is outside the timetable.');
-    slot.weekday=pos.weekday; slot.period=pos.period;
-    if (slot.sessionType==='lab' && pos.roomId != null) restoredRooms.push({index,roomId:pos.roomId});
-  }
-  const labSessions = new Map();
-  for (const slot of result.slots.filter(s=>s.sessionType==='lab')) {
-    if (!labSessions.has(slot.sessionId)) labSessions.set(slot.sessionId,[]);
-    labSessions.get(slot.sessionId).push(slot);
-  }
-  for (const pair of labSessions.values()) {
-    const ordered=[...pair].sort((a,b)=>a.period-b.period);
-    if (ordered.length!==2 || ordered[0].weekday!==ordered[1].weekday || ordered[1].period!==ordered[0].period+1 ||
-      periods[ordered[0].period-1]?.endMin!==periods[ordered[1].period-1]?.startMin)
-      throw badRequest('A practical must remain two consecutive periods.');
-  }
-  for (const move of draftMoves) {
-    const slot = result.slots[move.index];
-    if (!slot) throw badRequest('Unknown preview slot. Generate a new preview.');
-    const lesson = lessons.find(l=>l.divisionId===slot.divisionId && l.subjectId===slot.subjectId);
-    const group = slot.sessionType === 'lab' && slot.sessionId ? result.slots.filter(x => x.sessionId === slot.sessionId)
-      : lesson?.kind==='elective' && lesson.groupId != null && lesson.pickCount===1
-        ? result.slots.filter(x=>x.sessionType==='theory' && x.divisionId===slot.divisionId &&
-          x.weekday===slot.weekday && x.period===slot.period && lessons.some(l=>l.divisionId===x.divisionId &&
-            l.subjectId===x.subjectId && l.groupId===lesson.groupId)) : [slot];
-    const offset = move.period - Math.min(...group.map(x => x.period));
-    if (!cfg.workingDays.includes(move.weekday) || group.some(x => !validDayPeriod(cfg,move.weekday,x.period+offset) || !periods.some(p => p.period === x.period + offset && isAvailable(availability, x.professorId, move.weekday, p))))
-      throw badRequest('The selected period is outside working hours or faculty availability.');
-    for (const x of group) { x.weekday = move.weekday; x.period += offset; }
-  }
-  // Preserve configured division classrooms for theory; labs are selected per session.
-  for (const slot of result.slots) {
-    if (!sharedReservations && slot.sessionType !== 'lab' && !lessons.some(l=>l.subjectId===slot.subjectId && l.kind==='elective' && l.groupId!=null && l.pickCount===1))
-      slot.roomId = divisions.find(d=>d.id===slot.divisionId)?.fixedClassroomId ?? null;
-  }
-  for (const choice of [...restoredRooms,...draftRooms]) {
-    const slot = result.slots[choice.index];
-    if (!slot || slot.sessionType !== 'lab') throw badRequest('Select a practical in this preview.');
-    const room = rooms.find(r=>r.id===choice.roomId);
-    const subject = subjects.find(s=>s.id===slot.subjectId);
-    if (choice.roomId != null && (!room || room.room_type==='CLASSROOM' ||
-      (subject?.labType && room.room_type!==subject.labType) ||
-      (room.subjectIds?.length && !room.subjectIds.includes(slot.subjectId))))
-      throw badRequest('Choose a compatible available lab.');
-    for (const s of result.slots.filter(s=>s.sessionId===slot.sessionId)) s.roomId=choice.roomId;
-  }
-  const roomConflicts = [];
-  const roomBookings = new Map();
-  for (const s of [...fixed,...result.slots]) {
-    if (s.roomId == null) continue;
-    const key = `${s.roomId}|${s.weekday}|${s.period}`;
-    const prior=roomBookings.get(key);
-    if (prior && (scopeIds.includes(s.divisionId) || scopeIds.includes(prior.divisionId)) &&
-      !(s.sessionId && s.sessionId===prior.sessionId))
-      roomConflicts.push({ first:prior, second:s });
-    roomBookings.set(key,s);
-  }
-  const quotas = quotaReport(lessons.map(l => ({...l,
-    requiredTheory: subjects.find(s=>s.id===l.subjectId).lectureHours
-  })), [...lockedHere, ...result.slots]);
-  for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,kind:subjects.find(s=>s.id===u.subjectId)?.kind,theory:{required:u.missing,scheduled:0},
-    labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
-  const warnings = await evaluateWorkload(c, { slots: [...fixed, ...result.slots],
-    affected: [...lockedHere, ...result.slots], config: cfg });
-  const subjectById = new Map(subjects.map(s=>[s.id,s]));
-  const divisionById = new Map(divisions.map(d=>[d.id,d]));
-  const professorById = new Map(candidates.map(p=>[p.id,p.name]));
-  const reportSlots = [...fixed,...result.slots].map(x=>({
-    ...x, subjectCode:subjectById.get(x.subjectId)?.code, subjectName:subjectById.get(x.subjectId)?.name,
-    divisionName:divisionById.get(x.divisionId)?.name, professorName:professorById.get(x.professorId),
-    roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
-  }));
-  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:!sharedReservations});
-  const unavailable = result.slots.filter(s=>!isAvailable(availability,s.professorId,s.weekday,periods.find(p=>p.period===s.period)));
-  if (unavailable.length) {
-    report.conflicts.availability = unavailable.map(s=>({divisionId:s.divisionId,subjectId:s.subjectId,weekday:s.weekday,period:s.period}));
-    report.hardCount += unavailable.length;
-    report.canApply = false;
-  }
-  if (roomConflicts.length) {
-    report.conflicts.classroom.push(...roomConflicts);
-    report.hardCount += roomConflicts.length;
-    report.canApply = false;
-  }
-  const electiveTheory = u => !u.batchKey && subjectById.get(u.subjectId)?.kind==='elective';
-  const blockingUnplaced=result.unplaced.some(u=>!electiveTheory(u)) ||
-    unplannable.some(u=>!electiveTheory(u) || u.labHours>0);
-  if (commit && (!report.canApply || blockingUnplaced))
-    throw new HttpError(409, 'Resolve mandatory requirements and hard conflicts before applying', {code:'TIMETABLE_INVALID',details:report});
-  if (commit && (warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
-    throw new HttpError(409, 'Confirm timetable warnings before applying', { code: 'TIMETABLE_WARNINGS', details:report });
-  const unplaced = [
-    ...unplannable.flatMap(u=>[
-      ...(u.missing>0?[{...u,type:'theory',missing:u.missing,advisory:electiveTheory(u)}]:[]),
-      ...(u.labHours>0?Array.from({length:u.batchCount},(_,i)=>({divisionId:u.divisionId,subjectId:u.subjectId,batchKey:`Batch ${i+1}`,type:'lab',missing:u.labHours,reason:u.reason})):[]),
-    ]),
-    ...result.unplaced.map((u) => ({ ...u, type:u.batchKey?'lab':'theory', advisory:electiveTheory(u), professorName:professorById.get(u.professorId),
-      divisionName:divisionById.get(u.divisionId)?.name, subjectCode:subjectById.get(u.subjectId)?.code }))
-  ];
-
-  if (commit) {
-    for (const a of autoAssignments) await c.query(
-      `INSERT INTO subject_division_professors(subject_id,division_id,professor_id,assigned_by) VALUES($1,$2,$3,$4)
-       ON CONFLICT(subject_id,division_id) DO UPDATE SET professor_id=EXCLUDED.professor_id,assigned_by=EXCLUDED.assigned_by`,
-      [a.subjectId,a.divisionId,a.professorId,userId]);
-    await c.query(`DELETE FROM timetable_slots WHERE division_id = ANY($1::int[]) AND ${keepLocked ? 'NOT locked' : 'TRUE'}`, [scopeIds]);
-    if (result.slots.length) {
-      try {
-        await c.query(
-          `INSERT INTO timetable_slots (division_id, weekday, period, subject_id, professor_id, room_id, updated_by, session_type, batch_key, session_id, batch_id)
-           SELECT d, w, p, s, pr, rm, $7, typ, bk, sid, bid FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::uuid[], $6::int[], $8::text[], $9::text[], $10::uuid[], $11::int[]) AS t(d, w, p, s, pr, rm, typ, bk, sid, bid)`,
-          [result.slots.map((x) => x.divisionId), result.slots.map((x) => x.weekday), result.slots.map((x) => x.period), result.slots.map((x) => x.subjectId), result.slots.map((x) => x.professorId), result.slots.map((x) => x.roomId), userId, result.slots.map(x=>x.sessionType), result.slots.map(x=>x.batchKey ?? null), result.slots.map(x=>x.sessionId ?? null),result.slots.map(x=>x.batchId ?? null)]);
-      } catch (e) { throw mapSlotError(e); }
-    }
-  }
-  const maps = makeMaps(divisions, subjects);
-  const teacherName = new Map([...candidates.map(p=>[p.id,p.name]), ...allocations.map(a => [a.professor_id, a.full_name])]);
-  const preview = [...lockedHere, ...result.slots].map((x, i) => ({
-    draftIndex: i < lockedHere.length ? null : i - lockedHere.length,
-    ...x, subjectKind:maps.subjects.get(x.subjectId).kind, groupId:maps.subjects.get(x.subjectId).groupId, pickCount:maps.subjects.get(x.subjectId).pickCount, groupName:maps.subjects.get(x.subjectId).groupName, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
-    professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
-  }));
-  return { quotas, report, autoAssignments, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
+  if(!options.commit)return preview;
+  // Compatibility for existing Apply callers. Never overwrite a separately saved draft.
+  const {deptId,semester,userId}=options;
+  const saved=await c.query(`INSERT INTO timetable_drafts(dept_id,semester,payload,updated_by)
+    VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING revision`,[deptId,semester,preview,userId]);
+  if(!saved.rowCount)throw conflict('Publish or discard the existing saved draft first.');
+  await generator.publish(c,settings,{...options,revision:saved.rows[0].revision});
+  return {...preview,committed:true};
 }
-
-/** Preview a semester parity for one department against shared reservations.
- * Existing unlocked slots in the selected scope are replaced in the simulation only.
- * Locked slots and saved slots outside the scope remain reserved. No database writes.
- */
-export async function previewSemesterSet(c, { mode, deptId, seed = 1 }) {
-  if (!['odd', 'even'].includes(mode)) throw badRequest('Choose odd or even semesters.');
-  if (!Number.isInteger(deptId) || deptId<1) throw badRequest('Choose a department.');
-  const semesters = mode === 'odd' ? [1, 3, 5, 7] : [2, 4, 6, 8];
-  const { rows } = await c.query(`SELECT dv.id, dv.dept_id AS "deptId", dv.semester, d.code AS "deptCode"
-    FROM divisions dv JOIN departments d ON d.id=dv.dept_id
-    WHERE dv.semester=ANY($1::int[]) AND dv.dept_id=$2 ORDER BY dv.semester, d.code, dv.id`, [semesters,deptId]);
-  const scopeIds = new Set(rows.map(d => d.id));
-  const classes = [...new Map(rows.map(d => [`${d.deptId}|${d.semester}`, d])).values()];
-  const reservations = [];
-  const previews = [];
-  for (const cls of classes) {
-    const preview = await generateForClass(c, { deptId: cls.deptId, semester: cls.semester,
-      seed, sharedReservations: { scopeIds, slots: reservations } });
-    // Locked slots are already included by generateForClass in every iteration.
-    reservations.push(...preview.slots.filter(s => s.draftIndex != null));
-    previews.push({ deptId: cls.deptId, deptCode: cls.deptCode, semester: cls.semester, ...preview });
-  }
-  return { mode, deptId, seed, previews };
-}
-
-/** Publish exactly one saved draft after checking it against current data. Call in a transaction. */
-export async function publishDraft(c, { deptId, semester, revision, userId, acknowledge = false, validateOnly = false }) {
-  await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
-  const saved = (await c.query(`SELECT payload,revision FROM timetable_drafts
-    WHERE dept_id=$1 AND semester=$2 FOR UPDATE`,[deptId,semester])).rows[0];
-  if (!saved || saved.revision !== revision) throw conflict('The draft changed or was removed. Reload it before publishing.');
-  const cfg=await getConfig(c), periods=buildPeriods(cfg);
-  const {divisions,subjects,teacherOf}=await loadClass(c,deptId,semester);
-  const scopeIds=divisions.map(d=>d.id), scope=new Set(scopeIds), subMap=new Map(subjects.map(s=>[s.id,s]));
-  if (!scopeIds.length) throw badRequest('No divisions exist for this semester.');
-  const existing=await loadAllSlotsForValidation(c);
-  const locked=existing.filter(s=>scope.has(s.divisionId) && s.locked);
-  const outside=existing.filter(s=>!scope.has(s.divisionId));
-  const payload=saved.payload;
-  const signature=s=>[s.divisionId,s.subjectId,s.professorId,s.roomId??null,s.weekday,s.period,s.sessionType,s.batchKey??null,s.sessionId??null,s.batchId??null].join('|');
-  // Locked rows must still exist unchanged. A draft cannot create or modify a lock.
-  const lockIds=new Set(locked.map(s=>s.id));
-  const draftLocked=payload.slots.filter(s=>s.locked);
-  if (draftLocked.length!==locked.length || locked.some(s=>!draftLocked.some(x=>x.id===s.id && signature(x)===signature(s))))
-    throw conflict('Locked sessions changed. Generate and save a new draft.');
-  const slots=payload.slots.filter(s=>!s.locked);
-  const assignments=payload.autoAssignments || [];
-  const auto=new Map();
-  const faculty=(await c.query(`SELECT u.id FROM users u JOIN professor_profiles p ON p.user_id=u.id
-    WHERE p.dept_id=$1 AND u.role='professor' AND u.status='active'`,[deptId])).rows;
-  const eligible=new Set(faculty.map(p=>p.id));
-  for (const a of assignments) {
-    const sub=subMap.get(a.subjectId), key=`${a.subjectId}|${a.divisionId}`;
-    if (!sub || !scope.has(a.divisionId) || !eligible.has(a.professorId) || auto.has(key)) throw conflict('Faculty assignments changed. Generate a new draft.');
-    const current=teacherOf(sub,a.divisionId)?.professorId;
-    if (current && current!==a.professorId) throw conflict('A faculty assignment changed. Update the assignment and generate a new draft.');
-    auto.set(key,a.professorId);
-  }
-  const splits=(await c.query(`SELECT a.subject_id,a.division_id,a.professor_id,a.periods FROM subject_theory_allocations a
-    JOIN divisions d ON d.id=a.division_id WHERE d.dept_id=$1 AND d.semester=$2`,[deptId,semester])).rows;
-  const all=[...locked,...slots];
-  for (const s of all) {
-    const sub=subMap.get(s.subjectId), key=`${s.subjectId}|${s.divisionId}`;
-    if (!scope.has(s.divisionId) || !sub || !eligible.has(s.professorId) || !validDayPeriod(cfg,s.weekday,s.period) || !periods.some(p=>p.period===s.period))
-      throw conflict('A draft session has an invalid subject, faculty or period.');
-    const split=s.sessionType==='theory' ? splits.filter(a=>a.subject_id===s.subjectId && a.division_id===s.divisionId) : [];
-    const expected=auto.get(key) || teacherOf(sub,s.divisionId)?.professorId;
-    if (split.length ? !split.some(a=>a.professor_id===s.professorId) : expected!==s.professorId)
-      throw conflict('Faculty assignments changed. Generate a new draft.');
-    if (!['theory','lab'].includes(s.sessionType)) throw conflict('Invalid session type.');
-  }
-  const rooms=await loadRooms(c), roomMap=new Map(rooms.map(r=>[r.id,r]));
-  for (const s of all) {
-    const sub=subMap.get(s.subjectId), room=roomMap.get(s.roomId);
-    if (s.roomId != null && (!room || (s.sessionType==='lab' && (room.room_type==='CLASSROOM' ||
-      (sub.labType && room.room_type!==sub.labType) || (room.subjectIds?.length && !room.subjectIds.includes(sub.id)))) ||
-      (s.sessionType==='theory' && room.room_type!=='CLASSROOM'))) throw conflict('A draft room is no longer compatible.');
-  }
-  const lessons=divisions.flatMap(d=>subjects.filter(s=>s.lectureHours>0 || s.labHours>0).map(s=>({
-    divisionId:d.id,subjectId:s.id,kind:s.kind,groupId:s.groupId,pickCount:s.pickCount,batchCount:s.batchCount,
-    semester,divisionName:d.name,size:d.size,count:s.lectureHours,labHours:s.labHours,
-    professorId:auto.get(`${s.id}|${d.id}`) || teacherOf(s,d.id)?.professorId,
-  })));
-  const quotas=quotaReport(lessons,all);
-  const quotaMismatch=quotas.some(q=>{
-    const electiveShortage=q.kind==='elective' ? Math.max(0,q.theory.required-q.theory.scheduled) : 0;
-    return q.theory.scheduled+electiveShortage!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
-      all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !==
-        q.theory.required-electiveShortage+q.labs.reduce((n,b)=>n+b.required,0);
-  });
-  if (quotaMismatch && !validateOnly)
-    throw conflict('The draft does not contain exactly the required periods for every subject and batch.');
-  for (const a of splits) {
-    const count=all.filter(s=>s.subjectId===a.subject_id && s.divisionId===a.division_id && s.sessionType==='theory' && s.professorId===a.professor_id).length;
-    if (count!==a.periods && !(subMap.get(a.subject_id)?.kind==='elective' && count<a.periods))
-      throw conflict('Theory faculty allocations changed. Generate a new draft.');
-  }
-  const batches=(await c.query(`SELECT id,division_id,subject_id,batch_number FROM practical_batches
-    WHERE division_id=ANY($1::int[]) OR (division_id IS NULL AND subject_id=ANY($2::int[]))`,[scopeIds,subjects.map(s=>s.id)])).rows;
-  const sessions=new Map();
-  for (const s of all.filter(s=>s.sessionType==='lab')) {
-    const batch=batches.find(b=>b.id===s.batchId && b.subject_id===s.subjectId && (b.division_id===s.divisionId || b.division_id==null));
-    if (!batch || !s.sessionId) throw conflict('A practical batch changed. Generate a new draft.');
-    if (!sessions.has(s.sessionId)) sessions.set(s.sessionId,[]);
-    sessions.get(s.sessionId).push(s);
-  }
-  for (const pair of sessions.values()) {
-    pair.sort((a,b)=>a.period-b.period);
-    if (pair.length!==2 || pair[0].weekday!==pair[1].weekday || pair[1].period!==pair[0].period+1 ||
-      signature({...pair[0],period:pair[1].period})!==signature(pair[1]) || periods[pair[0].period-1]?.endMin!==periods[pair[1].period-1]?.startMin)
-      throw conflict('A practical must remain a complete consecutive two-period session.');
-  }
-  const availability=await loadAvailability(c,[...new Set(all.map(s=>s.professorId))]);
-  if (all.some(s=>!isAvailable(availability,s.professorId,s.weekday,periods[s.period-1]))) throw conflict('Faculty availability changed. Move the affected sessions.');
-  const warnings=await evaluateWorkload(c,{slots:[...outside,...all],affected:all,config:cfg});
-  const report=timetableValidation({quotas,slots:[...outside,...all],scopeIds,divisions,rooms,lessons,workloadWarnings:warnings});
-  if (quotaMismatch) { report.canApply=false; report.quotaMismatch=true; }
-  if (validateOnly) return { report };
-  if (!report.canApply) throw new HttpError(409,'The draft conflicts with current timetables.',{code:'TIMETABLE_INVALID',details:report});
-  if ((warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
-    throw new HttpError(409,'Confirm workload or capacity warnings before publishing.',{code:'TIMETABLE_WARNINGS',details:report});
-  for (const a of assignments) await c.query(`INSERT INTO subject_division_professors(subject_id,division_id,professor_id,assigned_by)
-    VALUES($1,$2,$3,$4) ON CONFLICT(subject_id,division_id) DO UPDATE SET professor_id=EXCLUDED.professor_id,assigned_by=EXCLUDED.assigned_by`,
-    [a.subjectId,a.divisionId,a.professorId,userId]);
-  await c.query('DELETE FROM timetable_slots WHERE division_id=ANY($1::int[]) AND NOT locked',[scopeIds]);
-  if (slots.length) try {
-    await c.query(`INSERT INTO timetable_slots (division_id,weekday,period,subject_id,professor_id,room_id,updated_by,session_type,batch_key,session_id,batch_id)
-      SELECT d,w,p,s,pr,rm,$7,typ,bk,sid,bid FROM unnest($1::int[],$2::int[],$3::int[],$4::int[],$5::uuid[],$6::int[],$8::text[],$9::text[],$10::uuid[],$11::int[])
-      AS t(d,w,p,s,pr,rm,typ,bk,sid,bid)`,[slots.map(s=>s.divisionId),slots.map(s=>s.weekday),slots.map(s=>s.period),slots.map(s=>s.subjectId),slots.map(s=>s.professorId),slots.map(s=>s.roomId??null),userId,slots.map(s=>s.sessionType),slots.map(s=>s.batchKey??null),slots.map(s=>s.sessionId??null),slots.map(s=>s.batchId??null)]);
-  } catch(e) { throw mapSlotError(e); }
-  await c.query('DELETE FROM timetable_drafts WHERE dept_id=$1 AND semester=$2',[deptId,semester]);
-  return {published:true,placed:slots.length,kept:lockIds.size};
+export const previewSemesterSet=generateForClass;
+export async function publishDraft(c,options){
+  return generator.publish(c,await getConfig(c),options);
 }
 
 export function mapSlotError(e) {

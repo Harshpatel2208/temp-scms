@@ -1,35 +1,60 @@
-import {test} from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {assignUnallocatedFaculty} from '../src/lib/autoFaculty.js';
+import { item, run, time, semestersFor, publishGuard, faculty } from './generatorFixtures.js';
 
-test('uses subject expertise to break equal workload ties within the department', () => {
-  const candidates = [
-    { id: 'a', deptId: 1, limit: 30, expertiseIds: [] },
-    { id: 'b', deptId: 1, limit: 30, expertiseIds: [7] },
-    { id: 'c', deptId: 2, limit: 30, expertiseIds: [7] },
-  ];
-  const assignments = assignUnallocatedFaculty({
-    candidates, demands: [{ subjectId: 7, divisionId: 1, deptId: 1, hours: 3 }],
+for (const mode of ['odd', 'even'])
+  test(mode + ' joint solve across all four semesters', () => {
+    const sems = semestersFor(mode);
+    assert.deepEqual(sems, mode === 'odd' ? [1, 3, 5, 7] : [2, 4, 6, 8]);
+    const offerings = sems.map((n) => item(n, { semester: n, divisionIds: [n], qualifiedFacultyIds: ['a'] }));
+    const r = run(offerings);
+    assert.equal(r.status, 'READY');
+    assert.equal(new Set(r.assignments.map(time)).size, 4);
+    assert.deepEqual(run(offerings), r);
   });
-  assert.equal(assignments[0].professorId, 'b');
+test('backtracks out of first faculty choice when another semester needs it', () => {
+  const r = run([
+    item(1, { allowed: [11], qualifiedFacultyIds: ['a', 'b'] }),
+    item(2, { allowed: [11], semester: 5, divisionIds: [2], qualifiedFacultyIds: ['a'] }),
+  ]);
+  assert.equal(r.status, 'READY');
+  assert.equal(r.assignments[0].facultyIds[0], 'b');
+  assert.equal(r.substitutions.length, 1);
 });
-test('assigns the smaller load in the same department and respects limits',()=>{
- const candidates=[{id:'x',deptId:1,limit:100},{id:'y',deptId:1,limit:100},{id:'z',deptId:2,limit:100}];
- const demands=[{subjectId:1,divisionId:1,deptId:1,hours:3}];
- const result=assignUnallocatedFaculty({demands,candidates,fixedLoads:new Map([['x',50],['y',45],['z',0]])});
- assert.equal(result[0].professorId,'y');
- assert.equal(assignUnallocatedFaculty({demands,candidates,fixedLoads:new Map([['x',99],['y',99]])}).length,0);
+test('two DAA instructors both consume load and cannot double book', () => {
+  const r = run(
+    [
+      item(1, { coTeachers: ['b'], allowed: [11] }),
+      item(2, { divisionIds: [2], allowed: [11] }),
+      item(3, { allowed: [12], preferred: 'b' }),
+    ],
+    { faculty: faculty.map((p) => ({ ...p, limit: p.id === 'c' ? 2 : 1 })) },
+  );
+  assert.deepEqual(
+    r.assignments.map((a) => a.facultyIds),
+    [['a', 'b'], ['c'], ['c']],
+  );
 });
-test('keeps existing assignments and uses distinct teachers for parallel electives',()=>{
- const candidates=[{id:'a',deptId:1,limit:100},{id:'b',deptId:1,limit:100}];
- const base={divisionId:1,deptId:1,groupId:2,pickCount:1,hours:4};
- const r=assignUnallocatedFaculty({candidates,demands:[{...base,subjectId:1,professorId:'a'},{...base,subjectId:2}]});
- assert.equal(r.length,1);assert.equal(r[0].professorId,'b');
+test('exhaustion gates only affected divisions, search cutoff is distinct', () => {
+  const r = run([
+    item(1, { qualifiedFacultyIds: [] }),
+    item(2, { strength: 71, divisionIds: [2] }),
+    item(3, { divisionIds: [3] }),
+  ]);
+  assert.deepEqual(
+    r.unassigned.map((x) => x.reason),
+    ['FACULTY_WEEKLY_LOAD_EXHAUSTED', 'NO_ROOM_AVAILABLE'],
+  );
+  assert.ok(r.unassigned.every((x) => x.suggestedFix && x.semester === 3));
+  assert.equal(r.canPublish, false);
+  assert.equal(publishGuard(r.unassigned, [3]), true);
+  assert.equal(run([item(1)], { maxNodes: 0 }).unassigned[0].reason, 'SEARCH_LIMIT');
 });
-test('moves the smallest unlocked assignment to relieve overload within the department',()=>{
- const candidates=[{id:'x',deptId:1,limit:100},{id:'y',deptId:1,limit:100},{id:'z',deptId:2,limit:100}];
- const demands=[{subjectId:1,divisionId:1,deptId:1,professorId:'x',hours:3,movable:true},
-   {subjectId:2,divisionId:1,deptId:1,professorId:'x',hours:8,movable:true}];
- const r=assignUnallocatedFaculty({candidates,demands,fixedLoads:new Map([['x',92],['y',45]])});
- assert.equal(r.length,1);assert.equal(r[0].subjectId,1);assert.equal(r[0].professorId,'y');
+test('activities occupy students without any instructor or room', () => {
+  const r = run(
+    ['PROJ', 'SEMINAR', 'LIBRARY'].map((kind, i) => item(i, { kind })),
+    { rooms: [], faculty: [] },
+  );
+  assert.equal(new Set(r.assignments.map(time)).size, 3);
+  assert.ok(r.assignments.every((a) => !a.facultyIds.length && a.assignedRoom === null));
 });

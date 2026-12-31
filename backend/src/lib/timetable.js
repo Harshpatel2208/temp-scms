@@ -1,4 +1,4 @@
-// Pure timetable logic: period maths, constraint-based generator and the rule-based "smart assistant".
+// Pure timetable logic: period maths, the rule-based "smart assistant".
 // No I/O here so everything can be unit-tested and reused by the seed script.
 
 export const DEFAULT_CONFIG = {
@@ -51,18 +51,6 @@ export function availabilityFromRows(rows) {
   return m;
 }
 
-/* ------------------------------ seeded RNG -------------------------------- */
-export function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /* ------------------------------- state ------------------------------------ */
 const k2 = (a, b) => `${a}|${b}`;
 const k3 = (a, b, c) => `${a}|${b}|${c}`;
@@ -92,7 +80,7 @@ function runWith(arr, p) {
 }
 
 /** Soft-preference cost of putting one lecture at (weekday, period). Lower is better. */
-function placementCost(s, u, d, p, rand) {
+function placementCost(s, u, d, p) {
   let c = 0;
   const same = s.subDay.get(k3(u.divisionId, u.subjectId, d)) || [];
   // Prefer a different day for each weekly lecture, even when the same
@@ -106,7 +94,7 @@ function placementCost(s, u, d, p, rand) {
   c += 1.5 * pd.length + 2 * (gapsOf([...pd, p]) - gapsOf(pd));
   if (runWith(pd, p) > 3) c += 15; // no more than 3 back-to-back for a professor
   if (u.credits >= 4) c += 1.5 * (p - 1); // heavy subjects in the morning
-  return c + (rand ? rand() : 0);
+  return c;
 }
 
 function pickRoom(s, rooms, divisionId, d, p, size, fixedRoomId = null) {
@@ -115,82 +103,6 @@ function pickRoom(s, rooms, divisionId, d, p, size, fixedRoomId = null) {
   if (!free.length) return { ok: false };
   const home = s.divRoom.get(k2(divisionId, d));
   return { ok: true, roomId: (free.find((r) => r.id === home) || free[0]).id };
-}
-
-/**
- * generateTimetable — constraint-based greedy placement with randomised restarts.
- *
- *  divisions:    [{ id, size }]
- *  lessons:      [{ divisionId, subjectId, professorId, count, credits }]   (count = lectures still to place)
- *  fixed:        already-placed slots that must not move (other divisions, locked slots)
- *  availability: see isAvailable()
- *  rooms:        [{ id, capacity }] (optional — leave empty to skip room allocation)
- *
- * Hard constraints: one class per division per period, a professor is never in two places, professor
- * availability windows, one room per class. Soft: spread over days, no gaps, morning for heavy subjects, balanced load.
- */
-export function generateTimetable({ divisions, lessons, config = DEFAULT_CONFIG, availability = new Map(), fixed = [], rooms = [], seed = 1, attempts = 12 }) {
-  const periods = buildPeriods(config);
-  const size = new Map(divisions.map((d) => [d.id, d.size || 0]));
-  const home = new Map(divisions.map(d => [d.id, d.fixedClassroomId]));
-  let best = null;
-
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    const rand = rng(seed * 7919 + attempt * 104729);
-    const s = makeState(fixed);
-    const placed = [];
-    const missing = new Map();
-
-    // hardest first: professors with the fewest usable slots, then bigger weekly loads
-    const order = lessons
-      .filter((l) => l.count > 0)
-      .map((l) => {
-        let usable = 0;
-        for (const d of config.workingDays) for (const p of periods) if (validDayPeriod(config,d,p.period) && isAvailable(availability, l.professorId, d, p)) usable++;
-        return { l, key: usable - l.count * 0.5 + rand() * 3 };
-      })
-      .sort((a, b) => a.key - b.key)
-      .map((x) => x.l);
-
-    // round-robin over lessons so one subject doesn't hog the best slots
-    const queue = order.map((l) => ({ ...l, left: l.count }));
-    while (queue.some((q) => q.left > 0)) {
-      for (const q of queue) {
-        if (q.left <= 0) continue;
-        let bestC = Infinity; let pick = null;
-        for (const d of config.workingDays) {
-          for (const per of periods) {
-            const p = per.period;
-            if (!validDayPeriod(config,d,p)) continue;
-            if (s.divBusy.has(k3(q.divisionId, d, p)) || s.profBusy.has(k3(q.professorId, d, p))) continue;
-            if (!isAvailable(availability, q.professorId, d, per)) continue;
-            const room = pickRoom(s, rooms, q.divisionId, d, p, size.get(q.divisionId) || 0, home.get(q.divisionId));
-            if (!room.ok) continue;
-            const c = placementCost(s, q, d, p, rand);
-            if (c < bestC) { bestC = c; pick = { d, p, roomId: room.roomId }; }
-          }
-        }
-        if (!pick) { missing.set(k2(q.divisionId, q.subjectId), (missing.get(k2(q.divisionId, q.subjectId)) || 0) + q.left); q.left = 0; continue; }
-        const slot = { divisionId: q.divisionId, subjectId: q.subjectId, professorId: q.professorId, weekday: pick.d, period: pick.p, roomId: pick.roomId };
-        addToState(s, slot); placed.push(slot); q.left--;
-      }
-    }
-    const unplaced = [...missing.entries()].map(([k, n]) => { const [divisionId, subjectId] = k.split('|'); return { divisionId: Number(divisionId), subjectId: Number(subjectId), missing: n }; });
-    const missingTotal = unplaced.reduce((a, u) => a + u.missing, 0);
-    const cost = placed.reduce((a, x) => a + (x.period - 1) * 0.1, 0) + totalPenalty([...fixed, ...placed]);
-    if (!best || missingTotal < best.missingTotal || (missingTotal === best.missingTotal && cost < best.cost)) best = { slots: placed, unplaced, missingTotal, cost, attempt };
-  }
-  return { slots: best.slots, unplaced: best.unplaced, cost: Math.round(best.cost * 10) / 10, seed };
-}
-
-/** Quality score used only to compare attempts: gaps + same-day repeats. */
-function totalPenalty(slots) {
-  const s = makeState(slots);
-  let pen = 0;
-  for (const arr of s.divDay.values()) pen += 6 * gapsOf(arr);
-  for (const arr of s.subDay.values()) if (arr.length > 1) pen += 1000 * (arr.length - 1) ** 2;
-  for (const arr of s.profDay.values()) pen += 2 * gapsOf(arr) + (arr.length > 5 ? 20 : 0);
-  return pen;
 }
 
 /* --------------------------- placement validation -------------------------- */
@@ -227,7 +139,7 @@ export function suggestMoves({ slot, slots, config, availability, rooms = [], si
       if (!isAvailable(availability, slot.professorId, d, per)) continue;
       const room = pickRoom(s, rooms, slot.divisionId, d, per.period, sizeOf(slot.divisionId));
       if (!room.ok) continue;
-      const cost = placementCost(s, { ...slot, credits }, d, per.period, null);
+      const cost = placementCost(s, { ...slot, credits }, d, per.period);
       const dd = s.divDay.get(k2(slot.divisionId, d)) || [];
       const reasons = [];
       if (gapsOf([...dd, per.period]) === gapsOf(dd)) reasons.push('no free-period gap for students');

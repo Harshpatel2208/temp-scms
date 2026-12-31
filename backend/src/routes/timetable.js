@@ -402,13 +402,13 @@ r.post('/draft', staff, validate({ body: strictObj({ deptId:z.number().int().pos
   }));
 
 r.post('/draft/validate', staff, validate({ body:strictObj({deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
-  revision:z.number().int().positive()}) }), manage(deptFromQueryOrBody),
+  divisionIds:z.array(z.number().int().positive()).min(1).optional(),revision:z.number().int().positive()}) }), manage(deptFromQueryOrBody),
   asyncHandler(async (req,res) => {
     res.json(await withTransaction(c=>tt.publishDraft(c,{...req.body,validateOnly:true})));
   }));
 
 r.post('/draft/publish', staff, validate({ body:strictObj({deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
-  revision:z.number().int().positive(), acknowledge:z.boolean().default(false)}) }), manage(deptFromQueryOrBody),
+  divisionIds:z.array(z.number().int().positive()).min(1).optional(),revision:z.number().int().positive(), acknowledge:z.boolean().default(false)}) }), manage(deptFromQueryOrBody),
   asyncHandler(async (req,res) => {
     const out=await withTransaction(c=>tt.publishDraft(c,{...req.body,userId:req.user.id}));
     await audit(req.user.id,'timetable.draft.publish','class',`${req.body.deptId}/${req.body.semester}`,out);
@@ -424,9 +424,9 @@ r.delete('/draft', staff, validate({ query:z.object({deptId:dept, semester:sem, 
   }));
 
 r.post('/generate-semester-set', adminOnly, validate({ body: strictObj({
-  mode: z.enum(['odd', 'even']), deptId:z.number().int().positive(), seed: z.number().int().min(1).max(1000000).optional(),
+  policies:tt.policySchema.optional(), mode: z.enum(['odd', 'even']), deptId:z.number().int().positive(), seed: z.number().int().min(1).max(1000000).optional(),
 }) }), asyncHandler(async (req, res) => {
-  const seed = req.body.seed ?? 1 + Math.floor(Math.random() * 100000);
+  const seed = 1;
     res.status(202).json(await startPreviewJob(req.user.id,{...req.body,seed}));
 }));
 
@@ -437,14 +437,14 @@ r.get('/generate-semester-set/jobs/:id',adminOnly,validate({params:z.object({id:
   }));
 
 r.post('/generate', staff,
-  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), expectedAutoAssignments:z.array(z.object({subjectId:z.number().int().positive(),divisionId:z.number().int().positive(),professorId:z.string().uuid()}).strict()).max(5000).optional(), draftPositions: z.array(z.object({
+  validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), policies:tt.policySchema.optional(), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), expectedAutoAssignments:z.array(z.object({subjectId:z.number().int().positive(),divisionId:z.number().int().positive(),professorId:z.string().uuid()}).strict()).max(5000).optional(), draftPositions: z.array(z.object({
     divisionId:z.number().int().positive(),subjectId:z.number().int().positive(),sessionType:z.enum(['theory','lab']),
     batchKey:z.string().nullable().optional(),weekday:z.number().int().min(0).max(6),period:z.number().int().min(1).max(20),
     roomId:z.number().int().positive().nullable().optional()
   }).strict()).max(5000).optional(), draftRooms: z.array(z.object({ index:z.number().int().min(0), roomId:z.number().int().positive().nullable() }).strict()).max(500).optional(), draftMoves: z.array(z.object({ index: z.number().int().min(0), weekday: z.number().int().min(0).max(6), period: z.number().int().min(1).max(20) }).strict()).max(500).optional() }) }),
   manage(deptFromQueryOrBody),
   asyncHandler(async (req, res) => {
-    const b = { ...req.body, seed: req.body.seed ?? 1 + Math.floor(Math.random() * 100000), userId: req.user.id };
+    const b = { ...req.body, seed: 1, userId: req.user.id };
     const out = b.commit ? await withTransaction((c) => tt.generateForClass(c, b)) : await tt.generateForClass(pool, b);
     if (b.commit) await audit(req.user.id, 'timetable.generate', 'class', `${b.deptId}/${b.semester}`, { placed: out.placed, unplaced: out.unplaced.length });
     res.json(out);

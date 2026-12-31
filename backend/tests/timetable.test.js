@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildPeriods, isAvailable, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, previewAvailabilityImpact, suggestMoves, DEFAULT_CONFIG,
+  buildPeriods, isAvailable, availabilityFromRows, validatePlacement, analyzeTimetable, previewAvailabilityImpact, suggestMoves, DEFAULT_CONFIG,
 } from '../src/lib/timetable.js';
 
 const cfg = DEFAULT_CONFIG;
@@ -44,64 +44,6 @@ describe('professor availability windows', () => {
     const a = availabilityFromRows([{ professorId: 'p', weekday: 1, start: '09:00', end: '12:00' }]);
     assert.equal(isAvailable(a, 'p', 1, periods[2]), true);
     assert.equal(isAvailable(a, 'p', 1, periods[3]), false);
-  });
-});
-
-describe('generator', () => {
-  // 2 divisions × 4 subjects, teachers shared between divisions
-  const lessons = [];
-  for (const d of [1, 2]) for (const [i, s] of [[1, 4], [2, 4], [3, 3], [4, 3]]) lessons.push({ divisionId: d, subjectId: i, professorId: `prof${i}`, count: s, credits: s });
-
-  test('places every lecture with no division / professor / room clash', () => {
-    const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, seed: 3 });
-    assert.equal(r.unplaced.length, 0);
-    assert.equal(r.slots.length, 28);
-    assertNoClashes(r.slots);
-  });
-  test('is deterministic for a seed and different for another', () => {
-    const a = generateTimetable({ divisions: mkDivs(2), lessons, rooms, seed: 5 });
-    const b = generateTimetable({ divisions: mkDivs(2), lessons, rooms, seed: 5 });
-    const c = generateTimetable({ divisions: mkDivs(2), lessons, rooms, seed: 6 });
-    assert.deepEqual(a.slots, b.slots);
-    assert.notDeepEqual(a.slots, c.slots);
-  });
-  test('respects each professor’s availability window', () => {
-    const availability = availabilityFromRows([1, 2, 3, 4, 5].map((d) => ({ professorId: 'prof1', weekday: d, start: '09:00', end: '13:00' })));
-    const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, availability, seed: 2 });
-    assert.equal(r.unplaced.length, 0);
-    for (const x of r.slots.filter((s) => s.professorId === 'prof1')) assert.ok(x.period <= 4, `prof1 placed in period ${x.period}`);
-    for (const x of r.slots) assert.ok(isAvailable(availability, x.professorId, x.weekday, periods[x.period - 1]));
-  });
-  test('a professor on a day off is never scheduled that day', () => {
-    const availability = availabilityFromRows([1, 2, 3, 4].map((d) => ({ professorId: 'prof2', weekday: d, start: '09:00', end: '15:30' })));
-    const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, availability, seed: 2 });
-    assert.ok(r.slots.filter((s) => s.professorId === 'prof2').every((s) => s.weekday !== 5));
-  });
-  test('reports lectures that cannot be placed instead of breaking a rule', () => {
-    const availability = availabilityFromRows([{ professorId: 'prof1', weekday: 1, start: '09:00', end: '10:50' }]); // only 2 usable periods/week
-    const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, availability, seed: 1 });
-    const missing = r.unplaced.filter((u) => u.subjectId === 1).reduce((a, u) => a + u.missing, 0);
-    assert.equal(missing, 8 - 2);
-    assertNoClashes(r.slots);
-  });
-  test('keeps fixed/locked slots and plans around them', () => {
-    const fixed = [{ divisionId: 1, subjectId: 1, professorId: 'prof1', weekday: 1, period: 1, roomId: 1 }];
-    const r = generateTimetable({ divisions: mkDivs(2), lessons: lessons.map((l) => (l.divisionId === 1 && l.subjectId === 1 ? { ...l, count: 3 } : l)), rooms, fixed, seed: 4 });
-    assertNoClashes([...fixed, ...r.slots]);
-    assert.ok(!r.slots.some((s) => s.divisionId === 1 && s.weekday === 1 && s.period === 1));
-    assert.ok(!r.slots.some((s) => s.professorId === 'prof1' && s.weekday === 1 && s.period === 1));
-  });
-  test('few free periods and no repeats per day for a normal load', () => {
-    const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, seed: 9 });
-    const an = analyzeTimetable({ slots: r.slots.map((x, i) => ({ ...x, id: i + 1 })), config: cfg, availability: new Map(), subjects: new Map([1, 2, 3, 4].map((i) => [i, { name: `S${i}`, credits: 3 }])), professors: new Map(), divisions: new Map([[1, { label: 'A' }], [2, { label: 'B' }]]), requirements: lessons.map((l) => ({ divisionId: l.divisionId, subjectId: l.subjectId, weekly: l.count })) });
-    assert.equal(an.filter((x) => x.type === 'unscheduled').length, 0);
-    assert.equal(an.filter((x) => x.type === 'repeat').length, 0);
-  });
-  test('rooms: capacity is honoured and exhaustion is reported', () => {
-    const small = [{ id: 1, capacity: 10 }];
-    const r = generateTimetable({ divisions: [{ id: 1, size: 40 }], lessons: [{ divisionId: 1, subjectId: 1, professorId: 'p', count: 2, credits: 3 }], rooms: small, seed: 1 });
-    assert.equal(r.slots.length, 0);
-    assert.equal(r.unplaced[0].missing, 2);
   });
 });
 
