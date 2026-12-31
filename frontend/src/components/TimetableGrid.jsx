@@ -9,6 +9,14 @@ export const subjectStyle = (id, dashed) => ({
   borderStyle: dashed ? 'dashed' : 'solid',
 });
 
+export function SessionTag({ slot }) {
+  const lab = slot.sessionType === 'lab';
+  return <span className={cn('mb-1 inline-block rounded px-1 text-[10px] font-medium',
+    lab ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' : 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200')}>
+    {lab ? `Practical${slot.batchKey ? ' · '+slot.batchKey : ''}` : 'Theory'}
+  </span>;
+}
+
 /**
  * Weekly grid. `slots` need { weekday, period }. `cell(slot, weekday, period)` renders a filled cell;
  * `empty(weekday, period)` renders an empty one (return null for a plain blank).

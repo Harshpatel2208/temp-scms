@@ -27,7 +27,7 @@ describe('full demo seed (semesters 1-8)', { skip: !TEST_URL && 'TEST_DATABASE_U
       (SELECT count(*) FROM student_profiles sp WHERE sp.dept_id=d.id AND sp.semester=g) < 10
       OR NOT EXISTS (SELECT 1 FROM subjects s WHERE s.dept_id=d.id AND s.semester=g)
       OR NOT EXISTS (SELECT 1 FROM divisions v WHERE v.dept_id=d.id AND v.semester=g AND v.mentor_id IS NOT NULL)`), 0);
-    assert.equal(await n('SELECT count(*)::int n FROM subjects WHERE professor_id IS NULL'), 0);
+    assert.equal(await n('SELECT count(*)::int n FROM subjects WHERE professor_id IS NULL AND NOT timetable_exempt'), 0);
   });
   test('every finished semester of every active student has a mark sheet', async () => {
     assert.equal(await n(`SELECT count(*)::int n FROM student_profiles sp JOIN users u ON u.id=sp.user_id AND u.status='active' CROSS JOIN LATERAL generate_series(1, sp.semester-1) g

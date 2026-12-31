@@ -11,7 +11,7 @@ import { Input, Switch } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
-import { TimetableGrid } from '@/components/TimetableGrid';
+import { TimetableGrid, SessionTag } from '@/components/TimetableGrid';
 import { cn, WEEKDAYS } from '@/lib/utils';
 import { PageState } from '@/components/PageState';
 
@@ -162,7 +162,7 @@ export default function MyTimetable() {
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'grid', label: 'Timetable', icon: CalendarClock, count: slots.length }, { value: 'avail', label: 'My availability', icon: SlidersHorizontal }, { value: 'assist', label: 'Suggestions', icon: Sparkles }]} />
       {tab === 'grid' && (slots.length === 0 ? <EmptyState icon={CalendarClock} title="No lectures scheduled yet" hint="Once a timetable is generated, your classes appear here." /> : (
         <TimetableGrid periods={periods} config={config} slots={slots}
-          cell={(s) => (<><p className="truncate font-semibold leading-tight">{s.subjectName}</p><p className="truncate text-[11px] text-muted-foreground">{s.deptCode} S{s.semester}-{s.divisionName}</p>{s.roomName && <Badge className="mt-0.5">{s.roomName}</Badge>}</>)} />
+          cell={(s) => (<><SessionTag slot={s} /><p className="truncate font-semibold leading-tight">{s.subjectName}</p><p className="truncate text-[11px] text-muted-foreground">{s.deptCode} S{s.semester}-{s.divisionName}</p>{s.roomName && <Badge className="mt-0.5">{s.roomName}</Badge>}</>)} />
       ))}
       {tab === 'avail' && <Availability cfg={cfg.data} />}
       {tab === 'assist' && <Assistant />}

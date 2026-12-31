@@ -10,10 +10,11 @@ import { Field, Select } from '@/components/ui/form';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Tabs } from '@/components/ui/tabs';
-import { TimetableGrid } from '@/components/TimetableGrid';
+import { TimetableGrid, SessionTag } from '@/components/TimetableGrid';
 import { DivisionClassrooms } from '@/components/DivisionClassrooms';
 import { ScheduleDetail } from '@/components/ScheduleDetail';
 import { PreviewAssistant } from '@/components/PreviewAssistant';
+import { ValidationReport } from '@/components/ValidationReport';
 import { TeachingAssignments } from './TeachingAssignments';
 import { FacultyDirectory } from './FacultyDirectory';
 import { useAuth } from '@/context/AuthContext';
@@ -41,6 +42,7 @@ export default function TimetableManager() {
   const [draftMode, setDraftMode] = useState(false);
   const [draftRevision, setDraftRevision] = useState(null);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [checkedReport, setCheckedReport] = useState(null);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
   const [block,setBlock]=useState(null);
@@ -60,7 +62,7 @@ export default function TimetableManager() {
     setClsKey(next ? `${next.deptId}-${next.semester}` : '');
   };
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
-  useEffect(() => { setPreview(null); setDraftMode(false); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
+  useEffect(() => { setPreview(null); setDraftMode(false); setSel(null); setCheckedReport(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
   useEffect(() => {
     if (!sharedPreview || !cls) return;
     setPreview(sharedPreview.previews.find(p => p.deptId === cls.deptId && p.semester === cls.semester) || null);
@@ -82,14 +84,20 @@ export default function TimetableManager() {
       return api.post('/timetable/draft', {deptId:cls.deptId,semester:cls.semester,
         revision:draftMode ? draftRevision : storedDraft.data?.revision ?? null, payload:{seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}});
     },
-    onSuccess: (result) => { if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+    onSuccess: (result) => { setCheckedReport(null); if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+  });
+  const validateDraft = useMutation({
+    mutationFn: () => api.post('/timetable/draft/validate', {deptId:cls.deptId,semester:cls.semester,revision:storedDraft.data.revision}),
+    onSuccess: r => setCheckedReport(r.report),
+    onError: err,
   });
   const publishDraft = useMutation({
     mutationFn: (acknowledge) => api.post('/timetable/draft/publish', {deptId:cls.deptId,semester:cls.semester,
       revision:storedDraft.data.revision,acknowledge}),
     onSuccess: () => { setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false); setSel(null);
       toast.success('This semester has been published.'); refresh(); },
-    onError: (e) => { if (e.code === 'TIMETABLE_WARNINGS') {
+    onError: (e) => { if (e.details?.theory) setCheckedReport(e.details);
+      if (e.code === 'TIMETABLE_WARNINGS') {
       if (confirm('Workload or capacity warnings remain. Publish this saved draft anyway?')) publishDraft.mutate(true);
     } else err(e); },
   });
@@ -243,14 +251,16 @@ export default function TimetableManager() {
           <div><p className="font-medium">Semester draft</p><p className="text-xs text-muted-foreground">
             {storedDraft.data ? `Saved ${new Date(storedDraft.data.updatedAt).toLocaleString()} · revision ${storedDraft.data.revision}` : 'No saved draft for this department and semester.'}
           </p></div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {storedDraft.data && <><Button variant="outline" size="sm" onClick={loadDraft}>Load draft</Button>
+              <Button variant="outline" size="sm" loading={validateDraft.isPending} disabled={draftMode && draftDirty} onClick={()=>validateDraft.mutate()}>Validate saved draft</Button>
               <Button size="sm" disabled={publishDraft.isPending || (draftMode && draftDirty)} onClick={() => {
                 if (confirm('Validate and publish the saved draft for this department and semester?')) publishDraft.mutate(false);
               }}><Check className="h-3.5 w-3.5" />Publish saved draft</Button>
               <Button variant="outline" size="sm" onClick={() => confirm('Discard the saved draft? Published timetables will be kept.') && deleteDraft.mutate()}>Discard saved draft</Button></>}
           </div>
         </CardContent></Card>
+        {checkedReport && <div className="mb-4"><ValidationReport report={checkedReport} subjects={subjects.data || []} divisions={divisions} /></div>}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
@@ -285,13 +295,16 @@ export default function TimetableManager() {
         {preview && <Card className="mb-3"><CardContent className="pt-3">
           <PreviewQuotas subjects={subjects.data || []} slots={preview.slots} divisionId={divId} />
         </CardContent></Card>}
+        {preview?.report && <details className="mb-4"><summary className="cursor-pointer text-sm font-medium">Validation report</summary>
+          <ValidationReport report={preview.report} subjects={subjects.data || []} divisions={divisions} />
+        </details>}
 
         <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
           <div className="space-y-2">
             {!grid ? <Skeleton className="h-96" /> : (
               <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
                 empty={(d, p) => (sel && (!preview || draftMode) ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
-                cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
+                cell={(s) => (<><SessionTag slot={s} /><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}
             <p className="text-xs text-muted-foreground">{sharedPreview ? 'Shared preview · select a lecture to inspect it.' : preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
           </div>

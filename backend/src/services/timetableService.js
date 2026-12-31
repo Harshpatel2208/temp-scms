@@ -386,7 +386,7 @@ export async function previewSemesterSet(c, { mode, seed = 1 }) {
 }
 
 /** Publish exactly one saved draft after checking it against current data. Call in a transaction. */
-export async function publishDraft(c, { deptId, semester, revision, userId, acknowledge = false }) {
+export async function publishDraft(c, { deptId, semester, revision, userId, acknowledge = false, validateOnly = false }) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const saved = (await c.query(`SELECT payload,revision FROM timetable_drafts
     WHERE dept_id=$1 AND semester=$2 FOR UPDATE`,[deptId,semester])).rows[0];
@@ -444,8 +444,9 @@ export async function publishDraft(c, { deptId, semester, revision, userId, ackn
     professorId:auto.get(`${s.id}|${d.id}`) || teacherOf(s,d.id)?.professorId,
   })));
   const quotas=quotaReport(lessons,all);
-  if (quotas.some(q=>q.theory.scheduled!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
-    all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !== q.theory.required+q.labs.reduce((n,b)=>n+b.required,0)))
+  const quotaMismatch=quotas.some(q=>q.theory.scheduled!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
+    all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !== q.theory.required+q.labs.reduce((n,b)=>n+b.required,0));
+  if (quotaMismatch && !validateOnly)
     throw conflict('The draft does not contain exactly the required periods for every subject and batch.');
   for (const a of splits) if (all.filter(s=>s.subjectId===a.subject_id && s.divisionId===a.division_id && s.sessionType==='theory' && s.professorId===a.professor_id).length!==a.periods)
     throw conflict('Theory faculty allocations changed. Generate a new draft.');
@@ -468,6 +469,8 @@ export async function publishDraft(c, { deptId, semester, revision, userId, ackn
   if (all.some(s=>!isAvailable(availability,s.professorId,s.weekday,periods[s.period-1]))) throw conflict('Faculty availability changed. Move the affected sessions.');
   const warnings=await evaluateWorkload(c,{slots:[...outside,...all],affected:all,config:cfg});
   const report=timetableValidation({quotas,slots:[...outside,...all],scopeIds,divisions,rooms,lessons,workloadWarnings:warnings});
+  if (quotaMismatch) { report.canApply=false; report.quotaMismatch=true; }
+  if (validateOnly) return { report };
   if (!report.canApply) throw new HttpError(409,'The draft conflicts with current timetables.',{code:'TIMETABLE_INVALID',details:report});
   if ((warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
     throw new HttpError(409,'Confirm workload or capacity warnings before publishing.',{code:'TIMETABLE_WARNINGS',details:report});

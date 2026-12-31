@@ -17,6 +17,13 @@ SELECT d.id, v.code, v.name, v.sem, v.cr FROM (VALUES
 ) AS v(dcode, code, name, sem, cr) JOIN departments d ON d.code = v.dcode
 WHERE NOT EXISTS (SELECT 1 FROM subjects s WHERE s.code = v.code);
 
+-- Fill any newly configured department that has no demo curriculum yet.
+INSERT INTO subjects (dept_id, code, name, semester, credits)
+SELECT d.id, d.code || '-DEMO-' || g, 'Semester ' || g || ' Fundamentals', g, 3
+FROM departments d CROSS JOIN generate_series(1,8) g
+WHERE NOT EXISTS (SELECT 1 FROM subjects s WHERE s.dept_id=d.id AND s.semester=g)
+ON CONFLICT DO NOTHING;
+
 -- 2. Enough teachers to run every semester at once: 12 per department (24 for Computer Engineering, which has far more students)
 CREATE TEMP TABLE _hire ON COMMIT DROP AS
 SELECT d.id AS dept_id, 'EMP' || (3000 + d.id * 100 + k) AS login, k,
@@ -42,7 +49,7 @@ UPDATE subjects s SET professor_id = p.ids[1 + (x.n % cardinality(p.ids))],
                              WHEN s.group_id IS NULL AND s.kind = 'core' THEN 3
                              WHEN x.in_group <= COALESCE((SELECT pick_count FROM elective_groups g WHERE g.id = s.group_id), 0) THEN 3 ELSE 0 END
 FROM (SELECT id, row_number() OVER (PARTITION BY dept_id ORDER BY semester, code)::int AS n, row_number() OVER (PARTITION BY group_id ORDER BY code)::int AS in_group FROM subjects) x, _prof p
-WHERE x.id = s.id AND p.dept_id = s.dept_id AND s.professor_id IS NULL;
+WHERE x.id = s.id AND p.dept_id = s.dept_id AND s.professor_id IS NULL AND NOT s.timetable_exempt;
 
 -- 3. Divisions A and B for every class that has none, each with a class teacher
 INSERT INTO divisions (dept_id, semester, name)

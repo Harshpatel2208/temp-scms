@@ -400,6 +400,12 @@ r.post('/draft', staff, validate({ body: strictObj({ deptId:z.number().int().pos
     res.json(result.rows[0]);
   }));
 
+r.post('/draft/validate', staff, validate({ body:strictObj({deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
+  revision:z.number().int().positive()}) }), manage(deptFromQueryOrBody),
+  asyncHandler(async (req,res) => {
+    res.json(await withTransaction(c=>tt.publishDraft(c,{...req.body,validateOnly:true})));
+  }));
+
 r.post('/draft/publish', staff, validate({ body:strictObj({deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
   revision:z.number().int().positive(), acknowledge:z.boolean().default(false)}) }), manage(deptFromQueryOrBody),
   asyncHandler(async (req,res) => {

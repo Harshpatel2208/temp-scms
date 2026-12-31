@@ -20,6 +20,30 @@ const demo = process.argv.includes('--demo');
 const reset = process.argv.includes('--reset');
 const migrate = process.argv.includes('--migrate');
 const file = migrate ? null : path.join(root, 'database', demo ? 'college_portal.sql' : 'college_portal_no_demo.sql');
+// The base SQL contains migrations through 017. Apply later upgrades in order.
+const upgrades = [
+  '018_timetable_hours.sql','019_practical_scheduling.sql','020_room_metadata.sql',
+  '021_practical_membership.sql','022_elective_batches.sql','023_batch_attendance.sql',
+  '024_timetable_integrity.sql','025_timetable_hod.sql','026_parallel_practical_subjects.sql',
+  '027_parallel_practical_batches.sql','028_timetable_batch_fk.sql','029_hod_designation.sql',
+  '030_faculty_expertise.sql','031_theory_allocations.sql','032_subject_archive.sql',
+  '033_parallel_electives.sql','034_exempt_project_library.sql','035_timetable_drafts.sql'
+];
+async function applyUpgrades() {
+  // Later migrations replace earlier overlap indexes/triggers. Replaying the
+  // earlier versions against a modern timetable could reject valid parallel slots.
+  const installed = (await client.query(`SELECT
+    EXISTS(SELECT 1 FROM pg_constraint WHERE conname='slots_batch_id_fk' AND conrelid=to_regclass('public.timetable_slots')) AS batch_fk,
+    to_regclass('public.slots_theory_subject_uq') IS NOT NULL AS parallel,
+    EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='subjects' AND column_name='timetable_exempt') AS exempt`)).rows[0];
+  for (const name of upgrades) {
+    const number = Number(name.slice(0,3));
+    if ((installed.batch_fk && number <= 28) || (installed.parallel && number === 33) ||
+        (installed.exempt && number === 34)) continue;
+    await client.query(fs.readFileSync(path.join(root, 'database', 'migrations', name), 'utf8'));
+    console.log(`Applied ${name}`);
+  }
+}
 
 const client = new pg.Client({ connectionString: url });
 await client.connect();
@@ -28,13 +52,8 @@ try {
     await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     console.log('Schema reset.');
   }
-  if (migrate) {
-    for (const m of ['002_timetable.sql', '003_online_fees.sql', '004_payroll.sql', '005_staff_increments.sql', '006_platform.sql', '007_academics.sql', '008_campus.sql', '009_division_teachers.sql', '010_mentors.sql', '011_history.sql', '012_semesters.sql', '013_curriculum.sql', '014_student_details.sql', '015_division_access.sql', '016_division_lock.sql', '017_promotion.sql', '018_timetable_hours.sql', '019_practical_scheduling.sql', '020_room_metadata.sql', '021_practical_membership.sql', '022_elective_batches.sql', '023_batch_attendance.sql', '024_timetable_integrity.sql', '025_timetable_hod.sql', '026_parallel_practical_subjects.sql', '027_parallel_practical_batches.sql', '028_timetable_batch_fk.sql']) { await client.query(fs.readFileSync(path.join(root, 'database', 'migrations', m), 'utf8')); console.log(`Applied ${m}`); }
-    await client.query(fs.readFileSync(path.join(root, 'database/migrations/035_timetable_drafts.sql'), 'utf8'));
-  } else {
-    await client.query(fs.readFileSync(file, 'utf8'));
-    await client.query(fs.readFileSync(path.join(root, 'database/migrations/035_timetable_drafts.sql'), 'utf8'));
-  }
+  if (!migrate) await client.query(fs.readFileSync(file, 'utf8'));
+  await applyUpgrades();
   if (demo) { const { applyFullDemo } = await import('./seed-full-demo.mjs'); await applyFullDemo(client); console.log('Added demo data for semesters 1-8.'); }
   if (demo || process.argv.includes('--generate-timetables')) {
     // generate a starter timetable for every class that has divisions + subjects

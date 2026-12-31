@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState, PageHeader } from '@/components/ui/misc';
-import { TimetableGrid } from '@/components/TimetableGrid';
+import { TimetableGrid, SessionTag } from '@/components/TimetableGrid';
 import { WEEKDAYS } from '@/lib/utils';
 import { PageState } from '@/components/PageState';
 
@@ -37,7 +37,7 @@ export default function Timetable() {
         </CardContent></Card>
       )}
       <TimetableGrid periods={periods} config={config} slots={slots}
-        cell={(s) => (<>{s.isMyBatch && <Badge tone="primary">{'My batch · ' + s.batchKey}</Badge>}<p className="truncate font-semibold leading-tight">{s.subjectName}</p><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
+        cell={(s) => (<><SessionTag slot={s} />{s.isMyBatch && <Badge tone="primary">{'My batch · ' + s.batchKey}</Badge>}<p className="truncate font-semibold leading-tight">{s.subjectName}</p><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         {subjects.map((s) => <span key={s.subjectId} className="rounded-full border px-2.5 py-1"><b>{s.subjectCode}</b> · {s.subjectName} · {s.professorName}</span>)}
       </div>

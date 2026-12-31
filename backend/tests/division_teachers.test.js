@@ -249,11 +249,15 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
       await api('PATCH', `/api/timetable/divisions/${a.id}`, { token: admin.token, body: { name: 'A' } });
     });
     test('bulk: create A,B,C,D for a whole department in one go (every semester), safely repeatable', async () => {
+      const semesters = (await pool.query(`SELECT DISTINCT semester FROM (
+        SELECT semester FROM subjects WHERE dept_id=$1 AND archived_at IS NULL AND (lecture_hours>0 OR lab_hours>0)
+        UNION SELECT semester FROM student_profiles WHERE dept_id=$1) x ORDER BY semester`,[me])).rows.map(x=>x.semester);
+      const existing = (await pool.query("SELECT count(*)::int n FROM divisions WHERE dept_id=$1 AND semester=ANY($2::int[]) AND name=ANY($3::text[])",[me,semesters,['A','B','C','D']])).rows[0].n;
       const r = await api('POST', '/api/timetable/divisions/bulk', { token: admin.token, body: { deptId: me, names: ['a', 'b', 'c', 'd'] } });
       assert.equal(r.status, 201, JSON.stringify(r.body));
-      assert.deepEqual(r.body.classes.map((x) => x.semester), [3, 5]);       // the semesters ME has (finished ones kept on record are not timetabled)
-      assert.equal(r.body.created, 2 * 2);                                     // A,B existed → C,D created in each semester
-      for (const sem of [3, 5]) assert.deepEqual((await divsOf(me, sem)).map((d) => d.name), ['A', 'B', 'C', 'D']);
+      assert.deepEqual(r.body.classes.map((x) => x.semester), semesters);
+      assert.equal(r.body.created, semesters.length * 4 - existing);
+      for (const sem of semesters) assert.deepEqual((await divsOf(me, sem)).map((d) => d.name), ['A', 'B', 'C', 'D']);
       assert.equal((await api('POST', '/api/timetable/divisions/bulk', { token: admin.token, body: { deptId: me, names: ['A', 'B', 'C', 'D'] } })).body.created, 0);
     });
     test('bulk: only the chosen semesters; validation', async () => {
@@ -422,7 +426,7 @@ describe('per-division subject teachers (real PostgreSQL)', { skip }, () => {
   describe('which semesters Timetable Setup lists', () => {
     test('by default: every semester that has subjects, students or divisions', async () => {
       const r = (await api('GET', '/api/timetable/classes', { token: admin.token })).body;
-      assert.deepEqual([...new Set(r.map((c) => c.semester))].sort(), [3, 5, 7]); // current semesters only (3, 5 and Computer Engineering's 7); finished ones kept on record are not timetabled
+      assert.deepEqual([...new Set(r.map((c) => c.semester))].sort(), [1,2,3,4,5,6,7,8]);
     });
     test('all=1 lists semesters 1-8 for every department, including empty ones you can still add divisions to', async () => {
       const r = (await api('GET', '/api/timetable/classes?all=1', { token: admin.token })).body;
