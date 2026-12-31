@@ -9,6 +9,7 @@ import { validate, idParam, uuidParam, strictObj } from '../middleware/validate.
 import { requireModule } from '../services/themeService.js';
 import * as tt from '../services/timetableService.js';
 import * as blocks from '../services/timetableBlocks.js';
+import { startPreviewJob, getPreviewJob } from '../services/timetablePreviewJobs.js';
 
 const r = Router();
 r.use(authenticate(), userLimiter);
@@ -426,9 +427,14 @@ r.post('/generate-semester-set', adminOnly, validate({ body: strictObj({
   mode: z.enum(['odd', 'even']), deptId:z.number().int().positive(), seed: z.number().int().min(1).max(1000000).optional(),
 }) }), asyncHandler(async (req, res) => {
   const seed = req.body.seed ?? 1 + Math.floor(Math.random() * 100000);
-  const out = await withTransaction(c => tt.previewSemesterSet(c, { ...req.body, seed }), { isolation: 'REPEATABLE READ' });
-  res.json(out);
+    res.status(202).json(await startPreviewJob(req.user.id,{...req.body,seed}));
 }));
+
+r.get('/generate-semester-set/jobs/:id',adminOnly,validate({params:z.object({id:z.string().uuid()})}),
+  asyncHandler(async (req,res)=>{
+    const job=await getPreviewJob(req.params.id,req.user.id);
+    res.set('Cache-Control','no-store').json(job);
+  }));
 
 r.post('/generate', staff,
   validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), expectedAutoAssignments:z.array(z.object({subjectId:z.number().int().positive(),divisionId:z.number().int().positive(),professorId:z.string().uuid()}).strict()).max(5000).optional(), draftPositions: z.array(z.object({

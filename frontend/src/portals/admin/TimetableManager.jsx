@@ -146,7 +146,18 @@ export default function TimetableManager() {
     setSharedPreview(null); setDraftMode(true); setDraftDirty(false); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
   };
   const generateSet = useMutation({
-    mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode, deptId: cls.deptId }),
+    mutationFn: async () => {
+      const started=await api.post('/timetable/generate-semester-set', { mode: semesterMode, deptId: cls.deptId });
+      if (started.previews) return started;
+      if (!started.jobId) throw new Error('The preview service returned an invalid response.');
+      for (let i=0;i<100;i++) {
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        const job=await api.get('/timetable/generate-semester-set/jobs/'+started.jobId);
+        if (job.status==='complete') return job.result;
+        if (job.status==='failed') throw new Error(job.error || 'Preview failed. Please retry.');
+      }
+      throw new Error('Preview timed out. Please retry.');
+    },
     onSuccess: (r) => {
       if (!r.previews.length) { toast.error('No divisions found for these semesters.'); return; }
       const selected = r.previews.find(p => p.deptId === cls?.deptId && p.semester === cls?.semester) || r.previews[0];

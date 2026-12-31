@@ -6,7 +6,8 @@ import cors from 'cors';
 import compression from 'compression';
 import multer from 'multer';
 import { config } from './config.js';
-import { HttpError } from './utils.js';
+import { HttpError, asyncHandler } from './utils.js';
+import { query } from './db.js';
 import { limiter } from './middleware/limits.js';
 
 import publicRoutes from './routes/public.js';
@@ -68,6 +69,15 @@ export function createApp() {
     ? timetableJson : standardJson)(req,res,next));
 
   // Uploaded branding + profile images. nosniff + sandbox CSP stop any content-type confusion attack.
+  app.get('/uploads/branding/:name', asyncHandler(async (req,res,next) => {
+    if (!/^[a-f0-9-]{36}\.(png|jpg|webp|ico)$/.test(req.params.name)) return next();
+    const {rows}=await query('SELECT mime,content FROM branding_assets WHERE name=$1',[req.params.name]);
+    if (!rows.length) return next();
+    res.set({ 'Content-Type':rows[0].mime, 'X-Content-Type-Options':'nosniff',
+      'Content-Security-Policy':"default-src 'none'; sandbox", 'Cross-Origin-Resource-Policy':'cross-origin',
+      'Cache-Control':'public, max-age=3600' });
+    res.send(rows[0].content);
+  }));
   app.use(
     '/uploads',
     express.static(config.uploadsDir, {

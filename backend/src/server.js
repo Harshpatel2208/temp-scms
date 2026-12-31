@@ -50,6 +50,14 @@ CREATE OR REPLACE VIEW subject_teachers AS
     revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
     updated_by uuid REFERENCES users(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (dept_id, semester))`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS timetable_preview_jobs (
+    id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status text NOT NULL CHECK (status IN ('running','complete','failed')),
+    result jsonb, error text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE UNIQUE INDEX IF NOT EXISTS timetable_preview_one_running ON timetable_preview_jobs(owner_id) WHERE status='running';
+    CREATE TABLE IF NOT EXISTS branding_assets (
+      name text PRIMARY KEY, mime text NOT NULL, content bytea NOT NULL
+    )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS professor_subject_expertise (
     professor_id uuid NOT NULL REFERENCES professor_profiles(user_id) ON DELETE CASCADE,
     subject_id integer NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,

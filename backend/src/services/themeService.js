@@ -169,6 +169,11 @@ export function sniffImage(buffer, { allowIco = false } = {}) {
 export async function saveImage(buffer, folder, { allowIco = false } = {}) {
   const type = sniffImage(buffer, { allowIco });
   if (!type) throw new HttpError(415, 'Unsupported image. Upload a PNG, JPG or WebP file.', { code: 'BAD_IMAGE' });
+  if (folder === 'branding') {
+    const name = `${crypto.randomUUID()}.${type.ext}`;
+    await query('INSERT INTO branding_assets(name,mime,content) VALUES($1,$2,$3)', [name,type.mime,buffer]);
+    return `/uploads/branding/${name}`;
+  }
   const dir = path.join(config.uploadsDir, folder);
   await fs.mkdir(dir, { recursive: true });
   const name = `${crypto.randomUUID()}.${type.ext}`;
