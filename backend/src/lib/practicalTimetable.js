@@ -100,7 +100,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
         continue;
       }
       for (let n = 0; n < Math.max(0, required - kept) / 2; n++)
-        tasks.push({ ...l, batchKey, batchSize: sizes[b].students.length, round:n });
+        tasks.push({ ...l, batchKey, batchIndex:b, batchSize: sizes[b].students.length, round:n });
     }
   }
   missing.push(...invalidLocked);
@@ -113,7 +113,9 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       [tasks[i],tasks[j]]=[tasks[j],tasks[i]];
     }
   }
-  function placeTask(t, allowedDay) {
+  const pairedStarts=periods.filter((p,i)=>p.period%2===1 && periods[i+1] &&
+    p.endMin===periods[i+1].startMin).map(p=>p.period);
+  function placeTask(t, allowedDay, rotation) {
     let chosen = null;
     const grouped = t.kind==='elective' && t.groupId != null && t.pickCount===1;
     // Count distinct two-period lab windows, so parallel batches count as one window.
@@ -148,6 +150,9 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       if (subjectDays.has(day)) continue;
       for (let i=0; i<periods.length-1; i++) {
         const pair = [periods[i],periods[i+1]];
+        // Practicals occupy the timetable's paired blocks: P1–P2,
+        // P3–P4, P5–P6. Never create a P2–P3 block.
+        if (pair[0].period % 2 === 0) continue;
         if (pair[0].endMin !== pair[1].startMin) { reasons.noAdjacentPeriods=true; continue; }
         if (!pair.every(p => isAvailable(availability,t.professorId,day,p))) { reasons.professorUnavailable=true; blockedAt.push({day,period:pair[0].period,why:'professor unavailable'}); continue; }
         const inTime = pair.flatMap(p => byTime.get(`${day}|${p.period}`) || []);
@@ -164,7 +169,9 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
         const batchCount = ownWindows.size + Number(!ownWindows.has(pair[0].period));
         // Prefer one lab per student batch per day, then fewer windows for the division.
         // Both are preferences, so a second lab remains possible when needed.
-        const score = batchCount * 1000000 + windowCount * 1000 - overlap * 10 + config.workingDays.indexOf(day) * 0.01 + pair[0].period * 0.001;
+        const preferred=t.kind==='elective' ? null : pairedStarts[(t.batchIndex+rotation)%pairedStarts.length];
+        const rotationCost=preferred == null ? 0 : Number(pair[0].period!==preferred)*10000000;
+        const score = rotationCost + batchCount * 1000000 + windowCount * 1000 - overlap * 10 + config.workingDays.indexOf(day) * 0.01 + pair[0].period * 0.001;
         if (!chosen || score < chosen.score) chosen = { day, period: pair[0].period, room: facultyOnly ? null : labs[0], score };
       }
     }
@@ -195,14 +202,17 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
     if (!rounds.has(key)) rounds.set(key,[]);
     rounds.get(key).push(t);
   }
+  const rotationByDivision=new Map();
   for (const batchTasks of rounds.values()) {
     const divisionId=batchTasks[0].divisionId;
+    const rotation=rotationByDivision.get(divisionId) || 0;
+    rotationByDivision.set(divisionId,rotation+1);
     const subjectId=batchTasks[0].subjectId;
     const lockedDays=config.workingDays.filter(day=>fixed.some(s=>s.divisionId===divisionId &&
       s.subjectId===subjectId && s.sessionType==='lab' && s.weekday===day));
     const load=day=>occupied.filter(s=>s.divisionId===divisionId && s.weekday===day && s.sessionType==='lab').length;
     const first=batchTasks[0];
-    const preferParallel=first.kind==='elective' && occupied.some(s=>s.divisionId===divisionId &&
+    const preferParallel=occupied.some(s=>s.divisionId===divisionId &&
       s.sessionType==='lab' && s.subjectId!==subjectId && s.professorId!==first.professorId);
     const days=lockedDays.length
       ? (lockedDays[batchTasks[0].round] == null ? [] : [lockedDays[batchTasks[0].round]])
@@ -212,7 +222,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       const slotStart=slots.length, occupiedStart=occupied.length;
       failure=null;
       for (const t of batchTasks) {
-        failure=placeTask(t,day);
+        failure=placeTask(t,day,rotation);
         if (failure) break;
       }
       if (!failure) { placed=true; break; }

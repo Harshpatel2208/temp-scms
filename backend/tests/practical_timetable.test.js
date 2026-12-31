@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import { generatePracticalTimetable, quotaReport } from '../src/lib/practicalTimetable.js';
 import { timetableValidation } from '../src/lib/timetableValidation.js';
 
+test('rotate three subjects across three batches in the same paired blocks',()=>{
+  const lessons=[1,2,3].map(subjectId=>({divisionId:1,divisionName:'A',semester:7,subjectId,
+    professorId:'p'+subjectId,count:0,labHours:2,size:60}));
+  const rooms=[1,2,3].map(id=>({id,room_type:'PRACTICAL_LAB',capacity:25}));
+  const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,rooms,config});
+  assert.equal(r.unplaced.length,0);
+  const first=r.slots.filter(s=>s.period===1 && s.weekday===1);
+  assert.equal(first.length,3);
+  assert.equal(new Set(first.map(s=>s.batchKey)).size,3);
+  assert.equal(new Set(first.map(s=>s.subjectId)).size,3);
+});
+
 test('all division batches attend a practical on the same day or the entire round stays unplaced',()=>{
   const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
     count:0,labHours:2,size:60}];
@@ -91,7 +104,7 @@ test('prefer one lab window per division per day, with a fallback when days are 
   assert.equal(fallback.slots.length,6);
 });
 
-test('spread each student batch across days even when division batches run in parallel',()=>{
+test('rotate each student batch without overlapping its practicals',()=>{
   const lessons=[1,2,3].map(subjectId=>({divisionId:1,divisionName:'A',semester:7,subjectId,
     professorId:`p${subjectId}`,count:0,labHours:2,size:60}));
   const rooms=[1,2,3].map(id=>({id,room_type:'PRACTICAL_LAB',capacity:30}));
@@ -100,7 +113,10 @@ test('spread each student batch across days even when division batches run in pa
   assert.equal(r.unplaced.length,0);
   for (const batch of ['7A1','7A2','7A3']) {
     const sessions=new Map(r.slots.filter(s=>s.batchKey===batch).map(s=>[s.sessionId,s.weekday]));
-    assert.equal(new Set(sessions.values()).size,3);
+    assert.equal(sessions.size,3);
+    const starts=r.slots.filter(s=>s.batchKey===batch && s.period%2===1)
+      .map(s=>`${s.weekday}|${s.period}`);
+    assert.equal(new Set(starts).size,3);
   }
 });
 

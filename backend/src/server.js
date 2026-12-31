@@ -70,6 +70,7 @@ CREATE OR REPLACE VIEW subject_teachers AS
   if (!exemptRule.rowCount) {
     await pool.query(await readFile(new URL('./sql/exemptProjectLibrary.sql', import.meta.url), 'utf8'));
   }
+  await pool.query(await readFile(new URL('./sql/addM101M107.sql', import.meta.url), 'utf8'));
 
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy
