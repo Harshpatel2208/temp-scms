@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generatePracticalTimetable, quotaReport } from '../src/lib/practicalTimetable.js';
+import { timetableValidation } from '../src/lib/timetableValidation.js';
+
+test('three theory periods and two lab periods per batch satisfy the exact weekly quota',()=>{
+  const lessons=[{divisionId:1,divisionName:'A',semester:5,subjectId:1,professorId:'p',
+    count:3,labHours:2,size:60}];
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,facultyOnly:true,
+    config:{periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3,4,5]}});
+  assert.equal(r.unplaced.length,0);
+  const quotas=quotaReport(lessons,r.slots);
+  assert.deepEqual(quotas[0].theory,{required:3,scheduled:3});
+  assert.ok(quotas[0].labs.every(b=>b.required===2 && b.scheduled===2));
+  assert.equal(timetableValidation({quotas,slots:r.slots,scopeIds:[1],
+    divisions:[{id:1}],rooms:[],lessons,ignoreRooms:true}).canApply,true);
+});
 
 test('bounded practical retries retain deterministic placement and report impossible demand',()=>{
   const options={divisions:[{id:1,size:60}],lessons:[{divisionId:1,divisionName:'A',semester:3,

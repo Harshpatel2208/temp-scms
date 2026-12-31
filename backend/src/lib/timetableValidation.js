@@ -14,13 +14,13 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
   const lessonFor = (divisionId,subjectId) => lessons.find(x=>x.divisionId===divisionId && x.subjectId===subjectId);
   const teacherName = (divisionId,subjectId) => lessonFor(divisionId,subjectId)?.professorName || null;
   for (const q of quotas) {
-    if (q.theory.scheduled < q.theory.required) missingTheory.push({divisionId:q.divisionId,subjectId:q.subjectId,
+    if (q.theory.scheduled !== q.theory.required) missingTheory.push({divisionId:q.divisionId,subjectId:q.subjectId,
       professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
-      missing:q.theory.required-q.theory.scheduled});
-    for (const b of q.labs) if (b.scheduled < b.required)
+      missing:Math.max(0,q.theory.required-q.theory.scheduled), excess:Math.max(0,q.theory.scheduled-q.theory.required)});
+    for (const b of q.labs) if (b.scheduled !== b.required)
       missingLabs.push({divisionId:q.divisionId,subjectId:q.subjectId,batchNumber:b.batchNumber,
         professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
-        missing:b.required-b.scheduled});
+        missing:Math.max(0,b.required-b.scheduled), excess:Math.max(0,b.scheduled-b.required)});
   }
   const detail = s => ({divisionId:s.divisionId,subjectId:s.subjectId,professorId:s.professorId,
     professorName:s.professorName,subjectCode:s.subjectCode,subjectName:s.subjectName,divisionName:s.divisionName,

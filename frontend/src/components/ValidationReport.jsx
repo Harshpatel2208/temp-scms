@@ -36,7 +36,7 @@ export function ValidationReport({ report, subjects, divisions }) {
     {report.quotaMismatch && <p className="text-xs text-destructive">Scheduled periods differ from the required totals. Correct the draft before publishing.</p>}
     {rows.map(([name,status,details])=><div key={name} className="border-t pt-2 text-sm">
       <div className="flex justify-between gap-2"><span>{name}</span><span className={status==='Warning'?'text-yellow-700':status==='Incomplete'||status==='Violation'?'text-destructive':'text-success'}>{status}</span></div>
-      {details.map((d,i)=><p key={i} className="mt-1 text-xs text-muted-foreground">{describe(d)} {d.missing ? `· ${d.missing} period(s) missing` : ''} {d.batchSize ? `· ${d.batchSize} / ${d.capacity} seats` : ''}</p>)}
+      {details.map((d,i)=><p key={i} className="mt-1 text-xs text-muted-foreground">{describe(d)} {d.missing ? `· ${d.missing} period(s) missing` : ''} {d.excess ? `· ${d.excess} extra period(s)` : ''} {d.batchSize ? `· ${d.batchSize} / ${d.capacity} seats` : ''}</p>)}
       {name==='Professor workload' && report.workload.warnings.map(w=><div key={w.professorId} className="mt-1 text-xs text-destructive">
         <p>{w.name}: {w.assigned} / {w.limit} hours</p>
         {w.sessions?.map((s,i)=><p key={i}>{subjects.find(x=>x.id===s.subjectId)?.name || `Subject ${s.subjectId}`} · {WEEKDAYS[s.weekday]} P{s.period}

@@ -19,6 +19,23 @@ test('validation reports missing quotas and resource conflicts',()=>{
  assert.equal(r.fixedClassrooms.valid,false);
 });
 
+test('weekly quotas reject extra theory and lab periods as well as shortages',()=>{
+ const base={slots:[],scopeIds:[1],divisions:[{id:1}],rooms:[],lessons:[]};
+ const report=timetableValidation({...base,quotas:[{
+   divisionId:1,subjectId:2,theory:{required:3,scheduled:4},
+   labs:[{batchNumber:1,required:2,scheduled:4},{batchNumber:2,required:2,scheduled:2}]
+ }]});
+ assert.equal(report.canApply,false);
+ assert.equal(report.theory.missing[0].excess,1);
+ assert.equal(report.practical.missing[0].excess,2);
+ assert.equal(report.practical.missing.length,1);
+ const exact=timetableValidation({...base,quotas:[{
+   divisionId:1,subjectId:2,theory:{required:3,scheduled:3},
+   labs:[{batchNumber:1,required:2,scheduled:2}]
+ }]});
+ assert.equal(exact.canApply,true);
+});
+
 test('overload alternatives exclude busy and unavailable teachers',()=>{
  const slots=[{divisionId:1,subjectId:1,professorId:'p',weekday:1,period:1},
   {divisionId:1,subjectId:1,professorId:'p',weekday:2,period:1},

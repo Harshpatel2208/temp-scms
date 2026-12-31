@@ -147,6 +147,21 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     ? [...fixedRes.rows.filter(s => s.locked || !sharedReservations.scopeIds.has(s.divisionId)), ...sharedReservations.slots.filter(s => s.divisionId !== null)]
     : fixedRes.rows;
   const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
+  // Once students have registered for a group in a division, only options
+  // with enrolled students need teaching time. Until then show all options.
+  const electiveGroups = subjects.filter(s=>s.kind==='elective');
+  const registrations = electiveGroups.length ? (await c.query(
+    `SELECT sp.division_id AS "divisionId", r.subject_id AS "subjectId", count(*)::int AS n
+       FROM registrations r JOIN student_profiles sp ON sp.user_id=r.student_id
+       JOIN users u ON u.id=r.student_id AND u.status='active'
+       WHERE r.status='registered' AND sp.division_id=ANY($1::int[]) AND r.subject_id=ANY($2::int[])
+       GROUP BY sp.division_id,r.subject_id`, [scopeIds,electiveGroups.map(s=>s.id)])).rows : [];
+  const enrolled = new Map(registrations.map(r=>[`${r.divisionId}|${r.subjectId}`,r.n]));
+  const selectedGroups = new Set(registrations.filter(r=>electiveGroups.find(s=>s.id===r.subjectId)?.groupId != null).map(r=>
+    `${r.divisionId}|${electiveGroups.find(s=>s.id===r.subjectId).groupId}`));
+  const needsSubject = (s,d) => s.kind!=='elective' || s.groupId == null ||
+    !selectedGroups.has(`${d.id}|${s.groupId}`) || enrolled.has(`${d.id}|${s.id}`) ||
+    lockedHere.some(x=>x.divisionId===d.id && x.subjectId===s.id);
   const candidates = (await c.query(`SELECT u.id,u.full_name AS name,pp.dept_id AS "deptId",
     ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS "expertiseIds",
     COALESCE(pp.weekly_workload_hours,18) AS "limit" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id
@@ -155,6 +170,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const fixedLoads = new Map(candidates.map(p => [p.id, weeklyWorkload(fixed.filter(s => !scopeIds.includes(s.divisionId)), p.id, p.limit).assigned]));
   const demands = [];
   for (const d of divisions) for (const sub of subjects) {
+    if (!needsSubject(sub,d)) continue;
     if (sub.lectureHours <= 0 && sub.labHours <= 0) continue;
     const original = originalTeacherOf(sub,d.id);
     const teacher = original && eligibleIds.has(original.professorId) ? original : null;
@@ -187,15 +203,14 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const unplannable = [];
   for (const d of divisions) {
     for (const s of subjects) {
+      if (!needsSubject(s,d)) continue;
       // Subjects retained for historical transcripts/elective catalogues can
       // have no current weekly load. They must not create a phantom lecture.
       if (s.lectureHours <= 0 && s.labHours <= 0) continue;
       const teacher = teacherOf(s, d.id);
       if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no available same-department faculty within the weekly limit` }); continue; }
       const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
-      const size = s.kind === 'elective' ? (await c.query(`SELECT count(*)::int n FROM registrations r
-        JOIN student_profiles sp ON sp.user_id=r.student_id
-        WHERE r.subject_id=$1 AND r.status='registered' AND sp.division_id=$2`, [s.id,d.id])).rows[0].n : d.size;
+      const size = s.kind === 'elective' ? (enrolled.get(`${d.id}|${s.id}`) ?? 0) : d.size;
       const theoryHave = lockedHere.filter(x => x.divisionId === d.id && x.subjectId === s.id && x.sessionType !== 'lab').length;
       lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, groupId: s.groupId, pickCount: s.pickCount, batchCount: s.batchCount, size: s.kind === 'elective' && s.pickCount === 1 && !size ? d.size : size, credits: Number(s.credits) });
     }
@@ -298,7 +313,9 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       roomConflicts.push({ first:prior, second:s });
     roomBookings.set(key,s);
   }
-  const quotas = quotaReport(lessons.map(l => ({...l, count: l.count + lockedHere.filter(x => x.divisionId === l.divisionId && x.subjectId === l.subjectId && x.sessionType !== 'lab').length})), [...lockedHere, ...result.slots]);
+  const quotas = quotaReport(lessons.map(l => ({...l,
+    requiredTheory: subjects.find(s=>s.id===l.subjectId).lectureHours
+  })), [...lockedHere, ...result.slots]);
   for (const u of unplannable) quotas.push({divisionId:u.divisionId,subjectId:u.subjectId,theory:{required:u.missing,scheduled:0},
     labs:Array.from({length:u.labHours ? u.batchCount : 0},(_,i)=>({batchNumber:i+1,required:u.labHours,scheduled:0}))});
   const warnings = await evaluateWorkload(c, { slots: [...fixed, ...result.slots],

@@ -200,9 +200,9 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
 export function quotaReport(lessons, slots) {
   return lessons.map(l => {
     const matching = slots.filter(s=>s.divisionId===l.divisionId && s.subjectId===l.subjectId);
-    const theory = matching.filter(s=>s.sessionType !== 'lab').length;
+    const theory = matching.filter(s=>s.sessionType === 'theory').length;
     const batches = l.labHours ? Array.from({length:l.kind==='elective' ? (l.batchCount||1) : 3},(_,i)=>i) : [];
-    return {divisionId:l.divisionId,subjectId:l.subjectId,theory:{required:l.count,scheduled:theory},
+    return {divisionId:l.divisionId,subjectId:l.subjectId,theory:{required:l.requiredTheory ?? l.count,scheduled:theory},
       labs:batches.map(i=>({batchNumber:i+1,required:l.labHours,scheduled:matching.filter(s=>s.sessionType==='lab' &&
         s.batchKey===(l.kind==='elective' ? `E${l.subjectId}-${i+1}` : `${l.semester || ''}${l.divisionName || ''}${i+1}`)).length}))};
   });
