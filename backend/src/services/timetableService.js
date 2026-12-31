@@ -141,7 +141,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const rooms = await loadRooms(c);
   const fixedRes = await
     c.query(
-      `SELECT division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", batch_key AS "batchKey", batch_id AS "batchId", session_id AS "sessionId", locked
+      `SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", batch_key AS "batchKey", batch_id AS "batchId", session_id AS "sessionId", locked
          FROM timetable_slots WHERE division_id <> ALL($1::int[]) OR ($2::boolean AND locked)`, [scopeIds, keepLocked]);
   const fixed = sharedReservations
     ? [...fixedRes.rows.filter(s => s.locked || !sharedReservations.scopeIds.has(s.divisionId)), ...sharedReservations.slots.filter(s => s.divisionId !== null)]
@@ -385,6 +385,105 @@ export async function previewSemesterSet(c, { mode, seed = 1 }) {
   return { mode, seed, previews };
 }
 
+/** Publish exactly one saved draft after checking it against current data. Call in a transaction. */
+export async function publishDraft(c, { deptId, semester, revision, userId, acknowledge = false }) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+  const saved = (await c.query(`SELECT payload,revision FROM timetable_drafts
+    WHERE dept_id=$1 AND semester=$2 FOR UPDATE`,[deptId,semester])).rows[0];
+  if (!saved || saved.revision !== revision) throw conflict('The draft changed or was removed. Reload it before publishing.');
+  const cfg=await getConfig(c), periods=buildPeriods(cfg);
+  const {divisions,subjects,teacherOf}=await loadClass(c,deptId,semester);
+  const scopeIds=divisions.map(d=>d.id), scope=new Set(scopeIds), subMap=new Map(subjects.map(s=>[s.id,s]));
+  if (!scopeIds.length) throw badRequest('No divisions exist for this semester.');
+  const existing=await loadAllSlotsForValidation(c);
+  const locked=existing.filter(s=>scope.has(s.divisionId) && s.locked);
+  const outside=existing.filter(s=>!scope.has(s.divisionId));
+  const payload=saved.payload;
+  const signature=s=>[s.divisionId,s.subjectId,s.professorId,s.roomId??null,s.weekday,s.period,s.sessionType,s.batchKey??null,s.sessionId??null,s.batchId??null].join('|');
+  // Locked rows must still exist unchanged. A draft cannot create or modify a lock.
+  const lockIds=new Set(locked.map(s=>s.id));
+  const draftLocked=payload.slots.filter(s=>s.locked);
+  if (draftLocked.length!==locked.length || locked.some(s=>!draftLocked.some(x=>x.id===s.id && signature(x)===signature(s))))
+    throw conflict('Locked sessions changed. Generate and save a new draft.');
+  const slots=payload.slots.filter(s=>!s.locked);
+  const assignments=payload.autoAssignments || [];
+  const auto=new Map();
+  const faculty=(await c.query(`SELECT u.id FROM users u JOIN professor_profiles p ON p.user_id=u.id
+    WHERE p.dept_id=$1 AND u.role='professor' AND u.status='active'`,[deptId])).rows;
+  const eligible=new Set(faculty.map(p=>p.id));
+  for (const a of assignments) {
+    const sub=subMap.get(a.subjectId), key=`${a.subjectId}|${a.divisionId}`;
+    if (!sub || !scope.has(a.divisionId) || !eligible.has(a.professorId) || auto.has(key)) throw conflict('Faculty assignments changed. Generate a new draft.');
+    const current=teacherOf(sub,a.divisionId)?.professorId;
+    if (current && current!==a.professorId) throw conflict('A faculty assignment changed. Update the assignment and generate a new draft.');
+    auto.set(key,a.professorId);
+  }
+  const splits=(await c.query(`SELECT a.subject_id,a.division_id,a.professor_id,a.periods FROM subject_theory_allocations a
+    JOIN divisions d ON d.id=a.division_id WHERE d.dept_id=$1 AND d.semester=$2`,[deptId,semester])).rows;
+  const all=[...locked,...slots];
+  for (const s of all) {
+    const sub=subMap.get(s.subjectId), key=`${s.subjectId}|${s.divisionId}`;
+    if (!scope.has(s.divisionId) || !sub || !eligible.has(s.professorId) || !cfg.workingDays.includes(s.weekday) || !periods.some(p=>p.period===s.period))
+      throw conflict('A draft session has an invalid subject, faculty or period.');
+    const split=s.sessionType==='theory' ? splits.filter(a=>a.subject_id===s.subjectId && a.division_id===s.divisionId) : [];
+    const expected=auto.get(key) || teacherOf(sub,s.divisionId)?.professorId;
+    if (split.length ? !split.some(a=>a.professor_id===s.professorId) : expected!==s.professorId)
+      throw conflict('Faculty assignments changed. Generate a new draft.');
+    if (!['theory','lab'].includes(s.sessionType)) throw conflict('Invalid session type.');
+  }
+  const rooms=await loadRooms(c), roomMap=new Map(rooms.map(r=>[r.id,r]));
+  for (const s of all) {
+    const sub=subMap.get(s.subjectId), room=roomMap.get(s.roomId);
+    if (s.roomId != null && (!room || (s.sessionType==='lab' && (room.room_type==='CLASSROOM' ||
+      (sub.labType && room.room_type!==sub.labType) || (room.subjectIds?.length && !room.subjectIds.includes(sub.id)))) ||
+      (s.sessionType==='theory' && room.room_type!=='CLASSROOM'))) throw conflict('A draft room is no longer compatible.');
+  }
+  const lessons=divisions.flatMap(d=>subjects.filter(s=>s.lectureHours>0 || s.labHours>0).map(s=>({
+    divisionId:d.id,subjectId:s.id,kind:s.kind,groupId:s.groupId,pickCount:s.pickCount,batchCount:s.batchCount,
+    semester,divisionName:d.name,size:d.size,count:s.lectureHours,labHours:s.labHours,
+    professorId:auto.get(`${s.id}|${d.id}`) || teacherOf(s,d.id)?.professorId,
+  })));
+  const quotas=quotaReport(lessons,all);
+  if (quotas.some(q=>q.theory.scheduled!==q.theory.required || q.labs.some(b=>b.scheduled!==b.required) ||
+    all.filter(s=>s.divisionId===q.divisionId && s.subjectId===q.subjectId).length !== q.theory.required+q.labs.reduce((n,b)=>n+b.required,0)))
+    throw conflict('The draft does not contain exactly the required periods for every subject and batch.');
+  for (const a of splits) if (all.filter(s=>s.subjectId===a.subject_id && s.divisionId===a.division_id && s.sessionType==='theory' && s.professorId===a.professor_id).length!==a.periods)
+    throw conflict('Theory faculty allocations changed. Generate a new draft.');
+  const batches=(await c.query(`SELECT id,division_id,subject_id,batch_number FROM practical_batches
+    WHERE division_id=ANY($1::int[]) OR (division_id IS NULL AND subject_id=ANY($2::int[]))`,[scopeIds,subjects.map(s=>s.id)])).rows;
+  const sessions=new Map();
+  for (const s of all.filter(s=>s.sessionType==='lab')) {
+    const batch=batches.find(b=>b.id===s.batchId && b.subject_id===s.subjectId && (b.division_id===s.divisionId || b.division_id==null));
+    if (!batch || !s.sessionId) throw conflict('A practical batch changed. Generate a new draft.');
+    if (!sessions.has(s.sessionId)) sessions.set(s.sessionId,[]);
+    sessions.get(s.sessionId).push(s);
+  }
+  for (const pair of sessions.values()) {
+    pair.sort((a,b)=>a.period-b.period);
+    if (pair.length!==2 || pair[0].weekday!==pair[1].weekday || pair[1].period!==pair[0].period+1 ||
+      signature({...pair[0],period:pair[1].period})!==signature(pair[1]) || periods[pair[0].period-1]?.endMin!==periods[pair[1].period-1]?.startMin)
+      throw conflict('A practical must remain a complete consecutive two-period session.');
+  }
+  const availability=await loadAvailability(c,[...new Set(all.map(s=>s.professorId))]);
+  if (all.some(s=>!isAvailable(availability,s.professorId,s.weekday,periods[s.period-1]))) throw conflict('Faculty availability changed. Move the affected sessions.');
+  const warnings=await evaluateWorkload(c,{slots:[...outside,...all],affected:all,config:cfg});
+  const report=timetableValidation({quotas,slots:[...outside,...all],scopeIds,divisions,rooms,lessons,workloadWarnings:warnings});
+  if (!report.canApply) throw new HttpError(409,'The draft conflicts with current timetables.',{code:'TIMETABLE_INVALID',details:report});
+  if ((warnings.length || !report.laboratoryCapacity.valid) && !acknowledge)
+    throw new HttpError(409,'Confirm workload or capacity warnings before publishing.',{code:'TIMETABLE_WARNINGS',details:report});
+  for (const a of assignments) await c.query(`INSERT INTO subject_division_professors(subject_id,division_id,professor_id,assigned_by)
+    VALUES($1,$2,$3,$4) ON CONFLICT(subject_id,division_id) DO UPDATE SET professor_id=EXCLUDED.professor_id,assigned_by=EXCLUDED.assigned_by`,
+    [a.subjectId,a.divisionId,a.professorId,userId]);
+  await c.query('DELETE FROM timetable_slots WHERE division_id=ANY($1::int[]) AND NOT locked',[scopeIds]);
+  if (slots.length) try {
+    await c.query(`INSERT INTO timetable_slots (division_id,weekday,period,subject_id,professor_id,room_id,updated_by,session_type,batch_key,session_id,batch_id)
+      SELECT d,w,p,s,pr,rm,$7,typ,bk,sid,bid FROM unnest($1::int[],$2::int[],$3::int[],$4::int[],$5::uuid[],$6::int[],$8::text[],$9::text[],$10::uuid[],$11::int[])
+      AS t(d,w,p,s,pr,rm,typ,bk,sid,bid)`,[slots.map(s=>s.divisionId),slots.map(s=>s.weekday),slots.map(s=>s.period),slots.map(s=>s.subjectId),slots.map(s=>s.professorId),slots.map(s=>s.roomId??null),userId,slots.map(s=>s.sessionType),slots.map(s=>s.batchKey??null),slots.map(s=>s.sessionId??null),slots.map(s=>s.batchId??null)]);
+  } catch(e) { throw mapSlotError(e); }
+  await c.query('DELETE FROM timetable_drafts WHERE dept_id=$1 AND semester=$2',[deptId,semester]);
+  return {published:true,placed:slots.length,kept:lockIds.size};
+}
+
 export function mapSlotError(e) {
   if (e.constraint === 'slots_batch_identity' || e.constraint === 'slots_batch_id_shape') return conflict('That practical batch does not match the selected division or subject', 'BATCH_NOT_CONFIGURED');
   if (e.code === '23505' && e.constraint === 'slots_batch_overlap') return conflict('That practical batch is already scheduled at this time', 'BATCH_BUSY');
@@ -398,7 +497,7 @@ export function mapSlotError(e) {
 
 /* ------------------------------ manual edits ------------------------------ */
 export async function loadAllSlotsForValidation(c) {
-  const { rows } = await c.query('SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", session_id AS "sessionId", batch_key AS "batchKey", batch_id AS "batchId" FROM timetable_slots');
+  const { rows } = await c.query('SELECT id, division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", session_id AS "sessionId", batch_key AS "batchKey", batch_id AS "batchId", locked FROM timetable_slots');
   return rows;
 }
 

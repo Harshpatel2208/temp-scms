@@ -400,6 +400,14 @@ r.post('/draft', staff, validate({ body: strictObj({ deptId:z.number().int().pos
     res.json(result.rows[0]);
   }));
 
+r.post('/draft/publish', staff, validate({ body:strictObj({deptId:z.number().int().positive(), semester:z.number().int().min(1).max(12),
+  revision:z.number().int().positive(), acknowledge:z.boolean().default(false)}) }), manage(deptFromQueryOrBody),
+  asyncHandler(async (req,res) => {
+    const out=await withTransaction(c=>tt.publishDraft(c,{...req.body,userId:req.user.id}));
+    await audit(req.user.id,'timetable.draft.publish','class',`${req.body.deptId}/${req.body.semester}`,out);
+    res.json(out);
+  }));
+
 r.delete('/draft', staff, validate({ query:z.object({deptId:dept, semester:sem, revision:z.coerce.number().int().positive()}) }),
   manage(deptFromQueryOrBody), asyncHandler(async (req,res) => {
     const result=await query('DELETE FROM timetable_drafts WHERE dept_id=$1 AND semester=$2 AND revision=$3',

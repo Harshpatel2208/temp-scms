@@ -38,6 +38,7 @@ export default function TimetableManager() {
   const [sharedPreview, setSharedPreview] = useState(null);
   const [draftMode, setDraftMode] = useState(false);
   const [draftRevision, setDraftRevision] = useState(null);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
   const [sel, setSel] = useState(null);
@@ -78,14 +79,23 @@ export default function TimetableManager() {
       return api.post('/timetable/draft', {deptId:cls.deptId,semester:cls.semester,
         revision:draftMode ? draftRevision : storedDraft.data?.revision ?? null, payload:{seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}});
     },
-    onSuccess: (result) => { if (draftMode) setDraftRevision(result.revision); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+    onSuccess: (result) => { if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+  });
+  const publishDraft = useMutation({
+    mutationFn: (acknowledge) => api.post('/timetable/draft/publish', {deptId:cls.deptId,semester:cls.semester,
+      revision:storedDraft.data.revision,acknowledge}),
+    onSuccess: () => { setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false); setSel(null);
+      toast.success('This semester has been published.'); refresh(); },
+    onError: (e) => { if (e.code === 'TIMETABLE_WARNINGS') {
+      if (confirm('Workload or capacity warnings remain. Publish this saved draft anyway?')) publishDraft.mutate(true);
+    } else err(e); },
   });
   const deleteDraft = useMutation({ mutationFn: () => api.del(`/timetable/draft?deptId=${cls.deptId}&semester=${cls.semester}&revision=${storedDraft.data.revision}`),
     onSuccess: () => { toast.success('Saved draft discarded.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]});
       if (draftMode) { setPreview(null); setDraftMode(false); setSel(null); } }, onError:err });
   const loadDraft = () => {
     if (!storedDraft.data || (preview && !confirm('Replace the current preview with the saved draft?'))) return;
-    setSharedPreview(null); setDraftMode(true); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
+    setSharedPreview(null); setDraftMode(true); setDraftDirty(false); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
   };
   const generateSet = useMutation({
     mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode }),
@@ -160,7 +170,7 @@ export default function TimetableManager() {
       if (sel?.draftIndex != null && grid) {
         try {
           const moved=moveDraftSession(preview.slots,sel.draftIndex,weekday,period,grid.config,grid.periods);
-          setPreview({...preview,slots:moved,report:null,workloadWarnings:[]}); setSel(null);
+          setPreview({...preview,slots:moved,report:null,workloadWarnings:[]}); setDraftDirty(true); setSel(null);
         } catch (e) { toast.error(e.message); }
       }
       return;
@@ -231,6 +241,9 @@ export default function TimetableManager() {
           </p></div>
           <div className="flex gap-2">
             {storedDraft.data && <><Button variant="outline" size="sm" onClick={loadDraft}>Load draft</Button>
+              <Button size="sm" disabled={publishDraft.isPending || (draftMode && draftDirty)} onClick={() => {
+                if (confirm('Validate and publish the saved draft for this department and semester?')) publishDraft.mutate(false);
+              }}><Check className="h-3.5 w-3.5" />Publish saved draft</Button>
               <Button variant="outline" size="sm" onClick={() => confirm('Discard the saved draft? Published timetables will be kept.') && deleteDraft.mutate()}>Discard saved draft</Button></>}
           </div>
         </CardContent></Card>
