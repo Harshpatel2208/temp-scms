@@ -195,7 +195,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     const original=originalTeacherOf(sub,divisionId);
     return autoByCell.get(sub.id+'|'+divisionId) || (original && eligibleIds.has(original.professorId) ? original : null);
   };
-  const professorIds = [...new Set([...divisions.flatMap(d=>subjects.map(sub=>teacherOf(sub,d.id)?.professorId)),
+  const professorIds = [...new Set([...candidates.map(p=>p.id),
     ...allocations.map(a=>a.professor_id)].filter(Boolean))];
   const availability = await loadAvailability(c,professorIds.length ? professorIds : null);
 
@@ -215,6 +215,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       lessons.push({ divisionId: d.id, divisionName: d.name, semester, subjectId: s.id, professorId: teacher.professorId, count: Math.max(0, s.lectureHours - theoryHave), labHours: s.labHours, labType: s.labType, kind: s.kind, groupId: s.groupId, pickCount: s.pickCount, batchCount: s.batchCount, size: s.kind === 'elective' && s.pickCount === 1 && !size ? d.size : size, credits: Number(s.credits) });
     }
   }
+  for (const l of lessons) l.labProfessorIds=candidates.filter(p=>p.expertiseIds.includes(l.subjectId)).map(p=>p.id);
   const theoryLessons = lessons.flatMap(l => {
     const split = allocations.filter(a => a.subject_id === l.subjectId && a.division_id === l.divisionId);
     if (!split.length) return [l];
@@ -322,7 +323,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     affected: [...lockedHere, ...result.slots], config: cfg });
   const subjectById = new Map(subjects.map(s=>[s.id,s]));
   const divisionById = new Map(divisions.map(d=>[d.id,d]));
-  const professorById = new Map(lessons.map(l=>[l.professorId,teacherOf(subjectById.get(l.subjectId),l.divisionId)?.professorName]));
+  const professorById = new Map(candidates.map(p=>[p.id,p.name]));
   const reportSlots = [...fixed,...result.slots].map(x=>({
     ...x, subjectCode:subjectById.get(x.subjectId)?.code, subjectName:subjectById.get(x.subjectId)?.name,
     divisionName:divisionById.get(x.divisionId)?.name, professorName:professorById.get(x.professorId),
@@ -372,7 +373,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     }
   }
   const maps = makeMaps(divisions, subjects);
-  const teacherName = new Map([...divisions.flatMap((d) => subjects.map((s) => teacherOf(s, d.id))).filter(Boolean).map((t) => [t.professorId, t.professorName]), ...allocations.map(a => [a.professor_id, a.full_name])]);
+  const teacherName = new Map([...candidates.map(p=>[p.id,p.name]), ...allocations.map(a => [a.professor_id, a.full_name])]);
   const preview = [...lockedHere, ...result.slots].map((x, i) => ({
     draftIndex: i < lockedHere.length ? null : i - lockedHere.length,
     ...x, subjectKind:maps.subjects.get(x.subjectId).kind, groupId:maps.subjects.get(x.subjectId).groupId, pickCount:maps.subjects.get(x.subjectId).pickCount, groupName:maps.subjects.get(x.subjectId).groupName, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG, rng } from './timetable.js';
 import { balancedBatches } from './timetableHours.js';
 import { alternative, divisionConflict, lessonLookup } from './electiveScheduling.js';
+import { scheduleCoreRotations } from './coreLabRotation.js';
 
 // Schedule mutually exclusive options together where faculty and rooms permit.
 function scheduleOptions({ lessons, occupied, classrooms, divisions, config, availability, periods, lookup, facultyOnly }) {
@@ -86,7 +87,11 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
   const tasks = [];
   const invalidLocked = [];
   const lookup = lessonLookup(lessons);
+  const rotation=scheduleCoreRotations({lessons,occupied,rooms,config,availability,periods,lookup,facultyOnly});
+  slots.push(...rotation.slots);
+  missing.push(...rotation.unplaced);
   for (const l of lessons) {
+    if (rotation.handled.has(`${l.divisionId}|${l.subjectId}`)) continue;
     const count = l.kind === 'elective' ? (l.batchCount || 1) : 3;
     const sizes = balancedBatches(Array.from({ length: l.size || 0 }, (_, i) => i), count);
     for (let b = 0; b < count; b++) {

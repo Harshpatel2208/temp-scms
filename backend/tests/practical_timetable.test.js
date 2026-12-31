@@ -16,15 +16,35 @@ test('rotate three subjects across three batches in the same paired blocks',()=>
   assert.equal(new Set(first.map(s=>s.subjectId)).size,3);
 });
 
+test('a subject may use different qualified teachers for simultaneous batches',()=>{
+  const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'himani',
+    labProfessorIds:['ashish','third'],count:0,labHours:2,size:60}];
+  const rooms=[1,2,3].map(id=>({id,room_type:'COMPUTER_LAB',capacity:25}));
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,rooms,facultyOnly:true});
+  assert.equal(r.unplaced.length,0);
+  const first=r.slots.filter(s=>s.period%2===1);
+  assert.equal(first.length,3);
+  for (const field of ['professorId','roomId','batchKey']) assert.equal(new Set(first.map(s=>s[field])).size,3);
+  assert.equal(new Set(first.map(s=>`${s.weekday}|${s.period}`)).size,1);
+});
+
+test('insufficient faculty or labs leaves the entire rotation unplaced',()=>{
+  const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
+    labProfessorIds:['q'],count:0,labHours:2,size:60}];
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,facultyOnly:true});
+  assert.equal(r.slots.length,0);
+  assert.equal(r.unplaced.length,3);
+});
+
 test('all division batches attend a practical on the same day or the entire round stays unplaced',()=>{
   const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
-    count:0,labHours:2,size:60}];
+    labProfessorIds:['q','r'],count:0,labHours:2,size:60}];
   const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
   const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,config,facultyOnly:true});
   assert.equal(r.unplaced.length,0);
   assert.equal(r.slots.length,6);
   assert.equal(new Set(r.slots.map(s=>s.weekday)).size,1);
-  const impossible=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,
+  const impossible=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons:lessons.map(l=>({...l,labProfessorIds:[]})),
     config:{...config,periodsPerDay:4},facultyOnly:true});
   assert.equal(impossible.slots.length,0);
   assert.equal(impossible.unplaced.length,3);
@@ -32,18 +52,18 @@ test('all division batches attend a practical on the same day or the entire roun
 
 test('moving one batch to another day blocks publication',()=>{
   const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
-    count:0,labHours:2,size:60}];
+    labProfessorIds:['q','r'],count:0,labHours:2,size:60}];
   const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,facultyOnly:true});
   const moved=r.slots.map(s=>s.batchKey==='7A3' ? {...s,weekday:2} : s);
   const quotas=quotaReport(lessons,moved);
   const report=timetableValidation({quotas,slots:[],scopeIds:[1],divisions:[{id:1}],rooms:[],lessons});
   assert.equal(report.canApply,false);
-  assert.match(report.practical.missing[0].reason,/same days/);
+  assert.ok(report.practical.missing.some(m=>/same days|three student batches/.test(m.reason || '')));
 });
 
 test('three theory periods and two lab periods per batch satisfy the exact weekly quota',()=>{
   const lessons=[{divisionId:1,divisionName:'A',semester:5,subjectId:1,professorId:'p',
-    count:3,labHours:2,size:60}];
+    labProfessorIds:['q','r'],count:3,labHours:2,size:60}];
   const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,facultyOnly:true,
     config:{periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3,4,5]}});
   assert.equal(r.unplaced.length,0);
@@ -64,7 +84,7 @@ test('bounded practical retries retain deterministic placement and report imposs
   assert.ok(a.unplaced.length>=3);
 });
 test('practicals use paired periods on distinct days per batch', () => {
-  const lessons=[{divisionId:1,divisionName:'C',semester:7,subjectId:1,professorId:'p',count:2,labHours:4,size:75}];
+  const lessons=[{divisionId:1,divisionName:'C',semester:7,subjectId:1,professorId:'p',labProfessorIds:['q','r'],count:2,labHours:4,size:75}];
   const rooms=[{id:1,room_type:'CLASSROOM',capacity:80},...Array.from({length:3},(_,i)=>({id:i+2,room_type:'COMPUTER_LAB',capacity:25}))];
   const r=generatePracticalTimetable({divisions:[{id:1,size:75}],lessons,rooms});
   assert.equal(r.unplaced.length,0);
@@ -124,12 +144,12 @@ test('rotate each student batch without overlapping its practicals',()=>{
 test('faculty-only scheduling ignores rooms and respects other semesters faculty bookings', () => {
   const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
   const fixed=[{divisionId:99,subjectId:9,professorId:'p',weekday:1,period:1,roomId:77}];
-  const lessons=[{divisionId:1,divisionName:'A',semester:3,subjectId:1,professorId:'p',count:3,labHours:2,size:60}];
+  const lessons=[{divisionId:1,divisionName:'A',semester:3,subjectId:1,professorId:'p',labProfessorIds:['q','r'],count:3,labHours:2,size:60}];
   const r=generatePracticalTimetable({divisions:[{id:1,size:60,fixedClassroomId:77}],
     lessons,config,fixed,rooms:[],facultyOnly:true});
   assert.equal(r.unplaced.length,0);
   assert.ok(r.slots.every(s=>s.roomId===null));
   assert.ok(r.slots.every(s=>!(s.weekday===1 && s.period===1)));
-  const times=r.slots.map(s=>`${s.weekday}|${s.period}`);
-  assert.equal(new Set(times).size,times.length);
+  const times=r.slots.filter(s=>s.sessionType==='lab').map(s=>`${s.weekday}|${s.period}`);
+  assert.equal(new Set(times).size,2);
 });

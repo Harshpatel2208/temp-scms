@@ -11,6 +11,7 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
   const seenSessions = new Set();
   const byTime = new Map();
   const missingTheory = [], electiveTheoryWarnings = [], missingLabs = [];
+  const coreLabWindows = new Map();
   const lessonFor = (divisionId,subjectId) => lessons.find(x=>x.divisionId===divisionId && x.subjectId===subjectId);
   const teacherName = (divisionId,subjectId) => lessonFor(divisionId,subjectId)?.professorName || null;
   for (const q of quotas) {
@@ -33,6 +34,11 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
   for (let i=0;i<slots.length;i++) {
     const a=slots[i];
     if (scope.has(a.divisionId)) {
+      if (a.sessionType==='lab' && lookup(a.divisionId,a.subjectId)?.kind!=='elective') {
+        const key=`${a.divisionId}|${a.weekday}|${a.period}`;
+        if (!coreLabWindows.has(key)) coreLabWindows.set(key,{divisionId:a.divisionId,weekday:a.weekday,period:a.period,batches:new Set()});
+        coreLabWindows.get(key).batches.add(a.batchKey);
+      }
       const home=divisionById.get(a.divisionId)?.fixedClassroomId;
       const l = lookup(a.divisionId,a.subjectId);
       if (!ignoreRooms && a.sessionType!=='lab' && home && a.roomId!==home && !(l?.kind==='elective' && l.groupId != null && l.pickCount===1)) fixedViolations.push(detail(a));
@@ -60,6 +66,9 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
     peers.push(a);
     byTime.set(timeKey,peers);
   }
+  for (const w of coreLabWindows.values()) if (w.batches.size!==3)
+    missingLabs.push({divisionId:w.divisionId,weekday:w.weekday,period:w.period,
+      reason:'All three student batches must attend practicals in the same paired periods.'});
   const hardCount=Object.values(conflicts).reduce((n,x)=>n+x.length,0);
   return { theory:{complete:!missingTheory.length,missing:missingTheory,warnings:electiveTheoryWarnings}, practical:{complete:!missingLabs.length,missing:missingLabs},
     workload:{valid:!workloadWarnings.length,warnings:workloadWarnings},
