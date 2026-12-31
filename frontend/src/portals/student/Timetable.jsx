@@ -8,13 +8,14 @@ import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { TimetableGrid, SessionTag } from '@/components/TimetableGrid';
 import { WEEKDAYS } from '@/lib/utils';
 import { PageState } from '@/components/PageState';
+import { withFreeActivities } from '@/lib/freeActivities';
 
 export default function Timetable() {
   const q = useQuery({ queryKey: ['tt', 'me'], queryFn: () => api.get('/timetable/me') });
   if (!q.data) return <PageState title="My timetable" query={q} />;
-  const { division, slots, periods, config } = q.data;
+  const { division, slots, periods, config, activities = [], hasPublishedTimetable } = q.data;
   if (!division) return <><PageHeader title="My timetable" /><EmptyState icon={CalendarClock} title="You are not in a division yet" hint="Your administrator will assign you to a division (A, B…) — your timetable appears here right after." /></>;
-  if (!slots.length) return <><PageHeader title="My timetable" description={`Division ${division.label}`} actions={division.fixedClassroomName && <Badge tone="primary" className="px-3 py-1.5"><Building2 className="h-3.5 w-3.5" />Fixed classroom · {division.fixedClassroomName}</Badge>} /><EmptyState icon={CalendarClock} title="Timetable not published yet" hint="It will show up here as soon as it is generated." /></>;
+  if (!slots.length && !hasPublishedTimetable) return <><PageHeader title="My timetable" description={`Division ${division.label}`} actions={division.fixedClassroomName && <Badge tone="primary" className="px-3 py-1.5"><Building2 className="h-3.5 w-3.5" />Fixed classroom · {division.fixedClassroomName}</Badge>} /><EmptyState icon={CalendarClock} title="Timetable not published yet" hint="It will show up here as soon as it is generated." /></>;
 
   // next class from "now"
   const now = new Date(); const nowMin = now.getHours() * 60 + now.getMinutes(); const today = now.getDay();
@@ -36,7 +37,7 @@ export default function Timetable() {
           {upcoming.roomName && <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><DoorOpen className="h-3.5 w-3.5" />{upcoming.roomName}</p>}
         </CardContent></Card>
       )}
-      <TimetableGrid periods={periods} config={config} slots={slots}
+      <TimetableGrid periods={periods} config={config} slots={withFreeActivities(slots,config,periods,activities)}
         cell={(s) => (<><SessionTag slot={s} />{s.isMyBatch && <Badge tone="primary">{'My batch · ' + s.batchKey}</Badge>}<p className="truncate font-semibold leading-tight">{s.subjectName}</p><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p>{s.roomName && <p className="text-[11px] text-muted-foreground">{s.roomName}</p>}</>)} />
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         {subjects.map((s) => <span key={s.subjectId} className="rounded-full border px-2.5 py-1"><b>{s.subjectCode}</b> · {s.subjectName} · {s.professorName}</span>)}

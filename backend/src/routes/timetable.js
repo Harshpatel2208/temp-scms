@@ -171,7 +171,7 @@ r.get('/batches/students', staff, validate({ query: z.object({ deptId: dept, bat
 }));
 r.get('/subjects', staff, validate({ query: z.object({ deptId: dept, semester: sem }) }), manage(deptFromQueryOrBody), asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", eg.pick_count AS "pickCount", eg.name AS "groupName", s.practical_batch_count, s.professor_id, u.full_name AS professor_name,
+    `SELECT s.id, s.code, s.name, s.credits, s.weekly_periods AS weekly, s.lecture_hours AS "lectureHours", s.lab_hours AS "labHours", s.lab_type AS "labType", s.kind, s.group_id AS "groupId", eg.pick_count AS "pickCount", eg.name AS "groupName", s.practical_batch_count, s.timetable_exempt, s.professor_id, u.full_name AS professor_name,
             COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'professorId', t.professor_id, 'professorName', tu.full_name) ORDER BY t.division_id)
                         FROM subject_teachers t JOIN users tu ON tu.id=t.professor_id WHERE t.subject_id=s.id), '[]') AS teachers
        FROM subjects s LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups eg ON eg.id=s.group_id

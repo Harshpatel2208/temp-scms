@@ -22,6 +22,7 @@ import { useSearchParams } from 'react-router-dom';
 import { cn, WEEKDAYS } from '@/lib/utils';
 import { moveDraftSession } from '@/lib/timetableDraft';
 import { readPreview, writePreview } from '@/lib/previewStorage';
+import { withFreeActivities } from '@/lib/freeActivities';
 import { PublishedBlockEditor } from '@/components/PublishedBlockEditor';
 import { PreviewQuotas } from '@/components/PreviewQuotas';
 
@@ -212,6 +213,11 @@ export default function TimetableManager() {
     }
     return result;
   }, [preview, saved.data, divId, grid, subjects.data]);
+  const displaySlots = useMemo(()=>{
+    const complete=preview ? !!preview.report?.canApply && !preview.unplaced?.length : !!slots.length;
+    if (!complete || !grid) return slots;
+    return withFreeActivities(slots,grid.config,grid.periods,(subjects.data || []).filter(s=>s.timetable_exempt));
+  },[slots,preview,grid,subjects.data]);
 
   // Keep the issue visible briefly after switching divisions. Draft cells
   // represent suggested positions and take precedence for unplaced lessons.
@@ -240,6 +246,7 @@ export default function TimetableManager() {
   };
 
   const onCell = (weekday, period, slot) => {
+    if (slot?.activity) slot=undefined;
     if (sharedPreview) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
     if (draftMode) {
       if (slot) { if (!slot.locked && slot.draftIndex != null) setSel(slot); return; }
@@ -373,7 +380,7 @@ export default function TimetableManager() {
                 : 'No lecture position is available for this issue yet. Check the subject or faculty settings.'}
             </p>}
             {!grid ? <Skeleton className="h-96" /> : (
-              <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel} isHighlighted={isIssueHighlighted}
+              <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={displaySlots} onCellClick={onCell} selected={sel} isHighlighted={isIssueHighlighted}
                 empty={(d, p) => (sel && (!preview || draftMode) ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><SessionTag slot={s} /><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}

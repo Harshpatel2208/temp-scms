@@ -10,6 +10,7 @@ export const subjectStyle = (id, dashed) => ({
 });
 
 export function SessionTag({ slot }) {
+  if (slot.activity) return <span className="mb-1 inline-block rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground">Free study</span>;
   const lab = slot.sessionType === 'lab';
   return <span className={cn('mb-1 inline-block rounded px-1 text-[10px] font-medium',
     lab ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' : 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200')}>
