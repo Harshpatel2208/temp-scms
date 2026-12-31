@@ -147,12 +147,24 @@ export default function TimetableManager() {
   });
   const err = (e) => toast.error(e.message, e.code === 'VALIDATION' ? e.details?.map((d) => d.message).join(' · ') : undefined);
   const saveDraft = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const {seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}=preview;
+      if (sharedPreview) {
+        const drafts = await Promise.all(sharedPreview.previews.filter(p => !p.published).map(async p => {
+          const selected = p.deptId === cls.deptId && p.semester === cls.semester;
+          const item = selected ? preview : p;
+          const saved = await api.get('/timetable/draft', {deptId:p.deptId,semester:p.semester});
+          const {seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings} = item;
+          return {semester:p.semester, revision:selected && draftMode ? draftRevision : saved?.revision ?? null,
+            payload:{seed,slots,unplaced,autoAssignments,placed,kept,report:report ?? p.report,workloadWarnings}};
+        }));
+        const result = await api.post('/timetable/draft/batch', {deptId:cls.deptId,drafts});
+        return {...result,revision:result.saved.find(d=>d.semester===cls.semester)?.revision};
+      }
       return api.post('/timetable/draft', {deptId:cls.deptId,semester:cls.semester,
         revision:draftMode ? draftRevision : storedDraft.data?.revision ?? null, payload:{seed,slots,unplaced,autoAssignments,placed,kept,report,workloadWarnings}});
     },
-    onSuccess: (result) => { setCheckedReport(null); if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success('Draft saved. Published timetable is unchanged.'); qc.invalidateQueries({queryKey:['tt','draft',clsKey]}); }, onError:err,
+    onSuccess: (result) => { setCheckedReport(null); if (draftMode) setDraftRevision(result.revision); setDraftDirty(false); toast.success(result.saved ? `${result.saved.length} semester drafts saved.` : 'Draft saved.'); qc.invalidateQueries({queryKey:['tt','draft']}); }, onError:err,
   });
   const validateDraft = useMutation({
     mutationFn: () => api.post('/timetable/draft/validate', {deptId:cls.deptId,semester:cls.semester,revision:storedDraft.data.revision}),
@@ -177,8 +189,8 @@ export default function TimetableManager() {
     setSharedPreview(null); setDraftMode(true); setDraftDirty(false); setDraftRevision(storedDraft.data.revision); setPreview(storedDraft.data.payload); setSel(null); setTab('schedule');
   };
   const generateSet = useMutation({
-    mutationFn: async () => {
-      const started=await api.post('/timetable/generate-semester-set', { mode: semesterMode, deptId: cls.deptId });
+    mutationFn: async (seed = 1) => {
+      const started=await api.post('/timetable/generate-semester-set', { mode: semesterMode, deptId: cls.deptId, seed });
       if (started.previews) return started;
       if (!started.jobId) throw new Error('The preview service returned an invalid response.');
       for (let i=0;i<100;i++) {
@@ -405,10 +417,15 @@ export default function TimetableManager() {
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · review unplaced periods in Smart assistant' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
               <Button variant="outline" disabled={publishShared.isPending || saveDraft.isPending || storedDraft.isLoading || (sharedPreview && !draftMode && sharedItem !== preview)} onClick={() => {
-                if (!storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
-              }}>Save draft</Button>
+                if (sharedPreview ? confirm('Save every unpublished semester in this preview and replace any existing drafts for those semesters?') :
+                  !storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
+              }}>{sharedPreview ? 'Save all semester drafts' : 'Save draft'}</Button>
               <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false);}}><X className="h-4 w-4" />Discard</Button>
-              <Button variant="outline" onClick={() => sharedPreview ? generateSet.mutate() : gen.mutate({ commit: false })} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
+              <Button variant="outline" onClick={() => {
+                const seed = (sharedPreview?.seed ?? preview.seed ?? 1) % 999998 + 2;
+                if (sharedPreview) generateSet.mutate(seed);
+                else gen.mutate({ commit:false, seed });
+              }} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
               {sharedPreview ? publishSelected : <Button disabled={draftMode || needsReview || gen.isPending || !preview.report?.canApply || preview.unplaced.some(u=>!u.advisory)} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });

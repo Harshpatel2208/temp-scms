@@ -67,13 +67,13 @@ const grid = (cfg: Input['calendar']) => ({
   dailyPeriods: { 1: 6, 2: 6, 3: 6, 4: 6, 5: 6, 6: 4 },
 });
 export async function preview(c: Client, settings: Input['calendar'], options: any) {
-  const { deptId, mode, semester, divisionIds, policies = [] } = options;
+  const { deptId, mode, semester, divisionIds, policies = [], seed = 1 } = options;
   if (!Number.isInteger(deptId) || (!['odd', 'even'].includes(mode) && !Number.isInteger(semester)))
     throw badRequest('Invalid schedule scope');
   const data = await loadInput(c, deptId, mode ?? semester, grid(settings), policies, divisionIds);
   if ((!mode && !data.divisions.length) || (divisionIds && divisionIds.length !== data.divisions.length))
     throw badRequest('Check division selection');
-  const result = solve(data.input);
+  const result = solve(data.input, seed);
   const previews = [...new Set<number>(data.divisions.map((d) => d.semester))].map((sem) => {
     const members = data.divisions.filter((d) => d.semester === sem);
     const scope = members.map((d) => d.id);
@@ -112,7 +112,7 @@ export async function preview(c: Client, settings: Input['calendar'], options: a
       deptId,
       deptCode: members[0].code,
       semester: sem,
-      seed: 1,
+      seed,
       committed: false,
       status: unassigned.length ? 'BLOCKED' : 'READY',
       canPublish,
@@ -129,7 +129,7 @@ export async function preview(c: Client, settings: Input['calendar'], options: a
       kept: locked.length,
     };
   });
-  return mode ? { ...result, mode, deptId, seed: 1, previews } : previews[0];
+  return mode ? { ...result, mode, deptId, seed, previews } : previews[0];
 }
 
 function report(issues: Result['unassigned']) {

@@ -31,7 +31,7 @@ function studentClash(a: Offering, b: Offering) {
     return false;
   return true;
 }
-export function solve(input: Input): Result {
+export function solve(input: Input, seed = 1): Result {
   const { calendar, offerings, rooms, fixed } = input;
   const teachers = new Map(input.faculty.map((p) => [p.id, p]));
   const busy: Assignment[][] = Array.from({ length: 70 }, () => []);
@@ -263,7 +263,8 @@ export function solve(input: Input): Result {
     if (!options.length) return false;
     active.delete(chosen);
     const rank = (t: number) => {
-      let score = t % 10;
+      let score = seed === 1 ? t % 10 :
+        (Math.floor(t / 10) + seed - 2) % 6 + ((t % 10 + Math.floor(seed / 6)) % 6) / 6;
       for (const o of chosen.items) {
         if (o.electiveGroupId && busy[t].some((a) => a.electiveGroupId === o.electiveGroupId && intersects(o, a)))
           score -= 100;
