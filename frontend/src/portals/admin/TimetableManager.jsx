@@ -61,7 +61,8 @@ export default function TimetableManager() {
   };
 
   const gen = useMutation({
-    mutationFn: ({ commit, seed, moves = [], roomChoices = [], positions = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, draftRooms:roomChoices, draftPositions:positions, ...(seed && { seed }) }),
+    mutationFn: ({ commit, seed, moves = [], roomChoices = [], positions = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, draftRooms:roomChoices, draftPositions:positions,
+      ...(commit && {expectedAutoAssignments:(preview?.autoAssignments || []).map(({subjectId,divisionId,professorId})=>({subjectId,divisionId,professorId}))}), ...(seed && { seed }) }),
     onSuccess: (r, variables) => {
       setNeedsReview(false);
       setSel(null);
@@ -155,6 +156,12 @@ export default function TimetableManager() {
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
+              {!!preview.autoAssignments?.length && <details className="w-full text-xs text-muted-foreground">
+              <summary className="cursor-pointer font-medium">{preview.autoAssignments.length} automatic faculty assignments · saved on publish</summary>
+              <ul className="mt-2 space-y-1">{preview.autoAssignments.map(a=><li key={a.subjectId+'|'+a.divisionId}>
+                {subjects.data?.find(s=>s.id===a.subjectId)?.name || a.subjectId} · Division {divisions.find(d=>d.id===a.divisionId)?.name} · {a.professorName}
+              </li>)}</ul>
+            </details>}
             {needsReview && <div className="w-full text-xs text-warning">Settings changed. Your layout is kept while it is checked.
               <Button size="sm" variant="outline" className="ml-2" onClick={revalidatePreview} loading={gen.isPending}>Recheck preview</Button></div>}
           </CardContent></Card>

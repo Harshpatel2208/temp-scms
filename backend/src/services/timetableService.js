@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { generatePracticalTimetable, quotaReport } from '../lib/practicalTimetable.js';
 import { timetableValidation } from '../lib/timetableValidation.js';
 import { weeklyWorkload } from '../lib/timetableHours.js';
+import { assignUnallocatedFaculty } from '../lib/autoFaculty.js';
 import { evaluateWorkload } from './workloadService.js';
 import { HttpError, badRequest, forbidden, notFound, conflict } from '../utils.js';
 import {
@@ -124,10 +125,10 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [] }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [], expectedAutoAssignments }) {
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
-  const { divisions: all, subjects, teacherOf } = await loadClass(c, deptId, semester);
+  const { divisions: all, subjects, teacherOf: originalTeacherOf } = await loadClass(c, deptId, semester);
   const divisions = divisionIds ? all.filter((d) => divisionIds.includes(d.id)) : all;
   if (!divisions.length) throw badRequest('No divisions for this class yet — create them first (Divisions tab).');
   if (divisionIds && divisions.length !== new Set(divisionIds).size) throw badRequest('Unknown division');
@@ -136,8 +137,6 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   const allocations = (await c.query(`SELECT a.*, u.full_name FROM subject_theory_allocations a
     JOIN subjects s ON s.id=a.subject_id JOIN users u ON u.id=a.professor_id
     WHERE s.dept_id=$1 AND s.semester=$2`, [deptId, semester])).rows;
-  const professorIds = [...new Set([...divisions.flatMap((d) => subjects.filter((s) => s.weekly > 0).map((s) => teacherOf(s, d.id)?.professorId)), ...allocations.map(a => a.professor_id)].filter(Boolean))];
-  const availability = await loadAvailability(c, professorIds.length ? professorIds : null);
   const rooms = await loadRooms(c);
   const fixedRes = await
     c.query(
@@ -145,6 +144,40 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
          FROM timetable_slots WHERE division_id <> ALL($1::int[]) OR ($2::boolean AND locked)`, [scopeIds, keepLocked]);
   const fixed = fixedRes.rows;
   const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
+  const candidates = (await c.query(`SELECT u.id,u.full_name AS name,pp.dept_id AS "deptId",
+    COALESCE(pp.weekly_workload_hours,18) AS "limit" FROM users u JOIN professor_profiles pp ON pp.user_id=u.id
+    WHERE u.role='professor' AND u.status='active' AND pp.dept_id=$1 ORDER BY u.id`, [deptId])).rows;
+  const eligibleIds = new Set(candidates.map(p=>p.id));
+  const fixedLoads = new Map(candidates.map(p => [p.id, weeklyWorkload(fixed.filter(s => !scopeIds.includes(s.divisionId)), p.id, p.limit).assigned]));
+  const demands = [];
+  for (const d of divisions) for (const sub of subjects) {
+    if (sub.lectureHours <= 0 && sub.labHours <= 0) continue;
+    const original = originalTeacherOf(sub,d.id);
+    const teacher = original && eligibleIds.has(original.professorId) ? original : null;
+    const split = allocations.filter(a => a.subject_id === sub.id && a.division_id === d.id);
+    if (split.some(a=>!eligibleIds.has(a.professor_id)))
+      throw conflict(`Theory allocation for ${sub.code} must use active faculty from the subject department.`);
+    if (!teacher && original && lockedHere.some(s=>s.subjectId===sub.id && s.divisionId===d.id))
+      throw conflict(`Unlock ${sub.code} in division ${d.name} before replacing its cross-department faculty.`);
+    for (const a of split) fixedLoads.set(a.professor_id,(fixedLoads.get(a.professor_id)||0)+a.periods);
+    demands.push({subjectId:sub.id,divisionId:d.id,deptId,professorId:teacher?.professorId,
+      groupId:sub.groupId,pickCount:sub.pickCount,
+      movable:!split.length && !lockedHere.some(s=>s.subjectId===sub.id && s.divisionId===d.id),
+      hours:(split.length ? 0 : sub.lectureHours)+sub.labHours*(sub.kind==='elective' ? sub.batchCount : 3)});
+  }
+  const autoAssignments = assignUnallocatedFaculty({demands,candidates,fixedLoads});
+  if (commit && expectedAutoAssignments) {
+    const keys = rows => rows.map(a=>[a.subjectId,a.divisionId,a.professorId].join('|')).sort().join(',');
+    if (keys(autoAssignments)!==keys(expectedAutoAssignments)) throw conflict('Faculty workloads changed. Recheck the preview before publishing.');
+  }
+  const autoByCell = new Map(autoAssignments.map(a => [a.subjectId+'|'+a.divisionId,a]));
+  const teacherOf = (sub,divisionId) => {
+    const original=originalTeacherOf(sub,divisionId);
+    return autoByCell.get(sub.id+'|'+divisionId) || (original && eligibleIds.has(original.professorId) ? original : null);
+  };
+  const professorIds = [...new Set([...divisions.flatMap(d=>subjects.map(sub=>teacherOf(sub,d.id)?.professorId)),
+    ...allocations.map(a=>a.professor_id)].filter(Boolean))];
+  const availability = await loadAvailability(c,professorIds.length ? professorIds : null);
 
   const lessons = [];
   const unplannable = [];
@@ -154,7 +187,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       // have no current weekly load. They must not create a phantom lecture.
       if (s.lectureHours <= 0 && s.labHours <= 0) continue;
       const teacher = teacherOf(s, d.id);
-      if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no assigned professor, so its theory and practical sessions cannot be generated` }); continue; }
+      if (!teacher) { unplannable.push({ divisionId: d.id, subjectId: s.id, missing: s.lectureHours, labHours:s.labHours, batchCount:s.kind==='elective' ? s.batchCount : 3, reason: `Subject ${s.code} in division ${d.name} has no available same-department faculty within the weekly limit` }); continue; }
       const have = lockedHere.filter((x) => x.divisionId === d.id && x.subjectId === s.id).length;
       const size = s.kind === 'elective' ? (await c.query(`SELECT count(*)::int n FROM registrations r
         JOIN student_profiles sp ON sp.user_id=r.student_id
@@ -300,6 +333,10 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   ];
 
   if (commit) {
+    for (const a of autoAssignments) await c.query(
+      `INSERT INTO subject_division_professors(subject_id,division_id,professor_id,assigned_by) VALUES($1,$2,$3,$4)
+       ON CONFLICT(subject_id,division_id) DO UPDATE SET professor_id=EXCLUDED.professor_id,assigned_by=EXCLUDED.assigned_by`,
+      [a.subjectId,a.divisionId,a.professorId,userId]);
     await c.query(`DELETE FROM timetable_slots WHERE division_id = ANY($1::int[]) AND ${keepLocked ? 'NOT locked' : 'TRUE'}`, [scopeIds]);
     if (result.slots.length) {
       try {
@@ -317,7 +354,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     ...x, subjectKind:maps.subjects.get(x.subjectId).kind, groupId:maps.subjects.get(x.subjectId).groupId, pickCount:maps.subjects.get(x.subjectId).pickCount, groupName:maps.subjects.get(x.subjectId).groupName, divisionName: maps.divisions.get(x.divisionId).name, subjectCode: maps.subjects.get(x.subjectId).code, subjectName: maps.subjects.get(x.subjectId).name,
     professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
   }));
-  return { quotas, report, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
+  return { quotas, report, autoAssignments, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
 }
 
 export function mapSlotError(e) {
