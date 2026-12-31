@@ -100,7 +100,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
         continue;
       }
       for (let n = 0; n < Math.max(0, required - kept) / 2; n++)
-        tasks.push({ ...l, batchKey, batchSize: sizes[b].students.length });
+        tasks.push({ ...l, batchKey, batchSize: sizes[b].students.length, round:n });
     }
   }
   missing.push(...invalidLocked);
@@ -113,7 +113,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       [tasks[i],tasks[j]]=[tasks[j],tasks[i]];
     }
   }
-  for (const t of tasks) {
+  function placeTask(t, allowedDay) {
     let chosen = null;
     const grouped = t.kind==='elective' && t.groupId != null && t.pickCount===1;
     // Count distinct two-period lab windows, so parallel batches count as one window.
@@ -144,7 +144,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
     }
     const reasons = { noAdjacentPeriods:false, professorUnavailable:false, professorBusy:false, batchBusy:false, noCompatibleLab:false };
     const blockedAt = [];
-    for (const day of config.workingDays) {
+    for (const day of [allowedDay]) {
       if (subjectDays.has(day)) continue;
       for (let i=0; i<periods.length-1; i++) {
         const pair = [periods[i],periods[i+1]];
@@ -177,14 +177,51 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       if (reasons.noCompatibleLab) why.push('no compatible lab is free (room type, subject eligibility, or capacity)');
       const dayNames=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
       const at=blockedAt.slice(0,4).map(x=>`${dayNames[x.day] || `Day ${x.day}`} P${x.period}-${x.period+1}: ${x.why}`).join('; ');
-      missing.push({divisionId:t.divisionId,subjectId:t.subjectId,batchKey:t.batchKey,professorId:t.professorId,missing:2,
-        reason:`Batch ${t.batchKey} cannot be placed for professor ${t.professorId}: ${why.join('; ') || 'no valid configured period pair'}${at ? `. Blocked examples: ${at}` : ''}`});
-      continue;
+      return {divisionId:t.divisionId,subjectId:t.subjectId,batchKey:t.batchKey,professorId:t.professorId,missing:2,
+        reason:`Batch ${t.batchKey} cannot be placed for professor ${t.professorId}: ${why.join('; ') || 'no valid configured period pair'}${at ? `. Blocked examples: ${at}` : ''}`};
     }
     const sessionId = randomUUID();
     for (const period of [chosen.period,chosen.period+1]) {
       const s = {divisionId:t.divisionId,subjectId:t.subjectId,professorId:t.professorId,weekday:chosen.day,period,roomId:chosen.room?.id ?? null,sessionType:'lab',batchKey:t.batchKey,sessionId,capacityWarning:!!chosen.room && chosen.room.capacity<t.batchSize};
       slots.push(s); occupied.push(s);
+    }
+    return null;
+  }
+  // Reserve an entire practical round on one day. Never leave a division's
+  // batches on different days when a complete round cannot be placed.
+  const rounds = new Map();
+  for (const t of tasks) {
+    const key=[t.divisionId,t.subjectId,t.round].join('|');
+    if (!rounds.has(key)) rounds.set(key,[]);
+    rounds.get(key).push(t);
+  }
+  for (const batchTasks of rounds.values()) {
+    const divisionId=batchTasks[0].divisionId;
+    const subjectId=batchTasks[0].subjectId;
+    const lockedDays=config.workingDays.filter(day=>fixed.some(s=>s.divisionId===divisionId &&
+      s.subjectId===subjectId && s.sessionType==='lab' && s.weekday===day));
+    const load=day=>occupied.filter(s=>s.divisionId===divisionId && s.weekday===day && s.sessionType==='lab').length;
+    const first=batchTasks[0];
+    const preferParallel=first.kind==='elective' && occupied.some(s=>s.divisionId===divisionId &&
+      s.sessionType==='lab' && s.subjectId!==subjectId && s.professorId!==first.professorId);
+    const days=lockedDays.length
+      ? (lockedDays[batchTasks[0].round] == null ? [] : [lockedDays[batchTasks[0].round]])
+      : [...config.workingDays].sort((a,b)=>preferParallel ? load(b)-load(a) : load(a)-load(b));
+    let placed=false, failure=null;
+    for (const day of days) {
+      const slotStart=slots.length, occupiedStart=occupied.length;
+      failure=null;
+      for (const t of batchTasks) {
+        failure=placeTask(t,day);
+        if (failure) break;
+      }
+      if (!failure) { placed=true; break; }
+      slots.length=slotStart; occupied.length=occupiedStart;
+    }
+    if (!placed) for (const t of batchTasks) {
+      missing.push({divisionId:t.divisionId,subjectId:t.subjectId,batchKey:t.batchKey,
+        professorId:t.professorId,missing:2,
+        reason:'All batches need a practical on the same day. No day has enough compatible lab and faculty time for the complete round.'});
     }
   }
   const classrooms = rooms.filter(r=>!r.room_type || r.room_type==='CLASSROOM');
@@ -203,7 +240,11 @@ export function quotaReport(lessons, slots) {
     const theory = matching.filter(s=>s.sessionType === 'theory').length;
     const batches = l.labHours ? Array.from({length:l.kind==='elective' ? (l.batchCount||1) : 3},(_,i)=>i) : [];
     return {divisionId:l.divisionId,subjectId:l.subjectId,theory:{required:l.requiredTheory ?? l.count,scheduled:theory},
-      labs:batches.map(i=>({batchNumber:i+1,required:l.labHours,scheduled:matching.filter(s=>s.sessionType==='lab' &&
-        s.batchKey===(l.kind==='elective' ? `E${l.subjectId}-${i+1}` : `${l.semester || ''}${l.divisionName || ''}${i+1}`)).length}))};
+      labs:batches.map(i=>{
+        const batch=matching.filter(s=>s.sessionType==='lab' &&
+          s.batchKey===(l.kind==='elective' ? `E${l.subjectId}-${i+1}` : `${l.semester || ''}${l.divisionName || ''}${i+1}`));
+        return {batchNumber:i+1,required:l.labHours,scheduled:batch.length,
+          days:[...new Set(batch.map(s=>s.weekday))].sort((a,b)=>a-b)};
+      })};
   });
 }

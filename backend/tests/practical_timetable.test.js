@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import { generatePracticalTimetable, quotaReport } from '../src/lib/practicalTimetable.js';
 import { timetableValidation } from '../src/lib/timetableValidation.js';
 
+test('all division batches attend a practical on the same day or the entire round stays unplaced',()=>{
+  const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
+    count:0,labHours:2,size:60}];
+  const config={periodsPerDay:6,startTime:'09:00',periodMinutes:50,breaks:[],workingDays:[1,2,3]};
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,config,facultyOnly:true});
+  assert.equal(r.unplaced.length,0);
+  assert.equal(r.slots.length,6);
+  assert.equal(new Set(r.slots.map(s=>s.weekday)).size,1);
+  const impossible=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,
+    config:{...config,periodsPerDay:4},facultyOnly:true});
+  assert.equal(impossible.slots.length,0);
+  assert.equal(impossible.unplaced.length,3);
+});
+
+test('moving one batch to another day blocks publication',()=>{
+  const lessons=[{divisionId:1,divisionName:'A',semester:7,subjectId:1,professorId:'p',
+    count:0,labHours:2,size:60}];
+  const r=generatePracticalTimetable({divisions:[{id:1,size:60}],lessons,facultyOnly:true});
+  const moved=r.slots.map(s=>s.batchKey==='7A3' ? {...s,weekday:2} : s);
+  const quotas=quotaReport(lessons,moved);
+  const report=timetableValidation({quotas,slots:[],scopeIds:[1],divisions:[{id:1}],rooms:[],lessons});
+  assert.equal(report.canApply,false);
+  assert.match(report.practical.missing[0].reason,/same days/);
+});
+
 test('three theory periods and two lab periods per batch satisfy the exact weekly quota',()=>{
   const lessons=[{divisionId:1,divisionName:'A',semester:5,subjectId:1,professorId:'p',
     count:3,labHours:2,size:60}];

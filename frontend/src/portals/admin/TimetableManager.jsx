@@ -196,6 +196,9 @@ export default function TimetableManager() {
     const busy = new Set(result.map(s => `${s.weekday}|${s.period}`));
     const subjectDays = new Map(result.map(s => [`${s.subjectId}|${s.weekday}`, true]));
     for (const missing of preview.unplaced.filter(u => u.divisionId === divId)) {
+      // An unplaced practical has no valid day for the complete batch round.
+      // Keep the grid empty rather than suggesting isolated batch periods.
+      if (missing.type==='lab' || missing.batchKey) continue;
       const subject = subjects.data?.find(s => s.id === missing.subjectId);
       if (!subject) continue;
       for (let n = 0; n < (missing.missing || 0); n++) {

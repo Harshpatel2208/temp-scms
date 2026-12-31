@@ -21,6 +21,10 @@ export function timetableValidation({ quotas, slots, scopeIds, divisions, rooms,
       missingLabs.push({divisionId:q.divisionId,subjectId:q.subjectId,batchNumber:b.batchNumber,
         professorId:lessonFor(q.divisionId,q.subjectId)?.professorId,professorName:teacherName(q.divisionId,q.subjectId),
         missing:Math.max(0,b.required-b.scheduled), excess:Math.max(0,b.scheduled-b.required)});
+    if (q.labs.length>1 && q.labs.every(b=>b.scheduled===b.required && Array.isArray(b.days)) &&
+      q.labs.some(b=>b.days.join(',')!==q.labs[0].days.join(',')))
+      missingLabs.push({divisionId:q.divisionId,subjectId:q.subjectId,
+        reason:'All practical batches for this subject must attend on the same days.'});
   }
   const detail = s => ({divisionId:s.divisionId,subjectId:s.subjectId,professorId:s.professorId,
     professorName:s.professorName,subjectCode:s.subjectCode,subjectName:s.subjectName,divisionName:s.divisionName,
