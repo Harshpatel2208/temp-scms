@@ -24,7 +24,7 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision, onS
   }
   const report = preview.report;
   const conflicts = Object.entries(report?.conflicts || {}).filter(([, items]) => items.length);
-  const labels = { professor: 'Faculty conflicts', classroom: 'Classroom conflicts', laboratory: 'Lab conflicts', batch: 'Division conflicts' };
+  const labels = { professor: 'Faculty conflicts', classroom: 'Classroom conflicts', laboratory: 'Lab conflicts', batch: 'Division conflicts', availability:'Faculty unavailable' };
   const violations = report?.fixedClassrooms?.violations?.length || 0;
   const warnings = preview.workloadWarnings?.length || 0;
   const capacity = report?.laboratoryCapacity?.warnings?.length || 0;

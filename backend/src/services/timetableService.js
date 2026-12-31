@@ -124,7 +124,7 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [] }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [] }) {
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
   const { divisions: all, subjects, teacherOf } = await loadClass(c, deptId, semester);
@@ -192,6 +192,34 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     return {...x,batchId};
   });
   const periods = buildPeriods(cfg);
+  // Reapply the visible draft to the newly generated assignments after settings change.
+  // Match occurrences by lesson identity because generator array indices can change.
+  const positionKey = x => [x.divisionId,x.subjectId,x.sessionType,x.batchKey || ''].join('|');
+  const positionsByLesson = new Map();
+  for (const pos of draftPositions) {
+    if (!positionsByLesson.has(positionKey(pos))) positionsByLesson.set(positionKey(pos),[]);
+    positionsByLesson.get(positionKey(pos)).push(pos);
+  }
+  const restoredRooms = [];
+  for (const [index,slot] of result.slots.entries()) {
+    const pos = positionsByLesson.get(positionKey(slot))?.shift();
+    if (!pos) continue;
+    if (!cfg.workingDays.includes(pos.weekday) || !periods.some(p=>p.period===pos.period))
+      throw badRequest('A draft position is outside the timetable.');
+    slot.weekday=pos.weekday; slot.period=pos.period;
+    if (slot.sessionType==='lab' && pos.roomId != null) restoredRooms.push({index,roomId:pos.roomId});
+  }
+  const labSessions = new Map();
+  for (const slot of result.slots.filter(s=>s.sessionType==='lab')) {
+    if (!labSessions.has(slot.sessionId)) labSessions.set(slot.sessionId,[]);
+    labSessions.get(slot.sessionId).push(slot);
+  }
+  for (const pair of labSessions.values()) {
+    const ordered=[...pair].sort((a,b)=>a.period-b.period);
+    if (ordered.length!==2 || ordered[0].weekday!==ordered[1].weekday || ordered[1].period!==ordered[0].period+1 ||
+      periods[ordered[0].period-1]?.endMin!==periods[ordered[1].period-1]?.startMin)
+      throw badRequest('A practical must remain two consecutive periods.');
+  }
   for (const move of draftMoves) {
     const slot = result.slots[move.index];
     if (!slot) throw badRequest('Unknown preview slot. Generate a new preview.');
@@ -211,7 +239,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     if (slot.sessionType !== 'lab' && !lessons.some(l=>l.subjectId===slot.subjectId && l.kind==='elective' && l.groupId!=null && l.pickCount===1))
       slot.roomId = divisions.find(d=>d.id===slot.divisionId)?.fixedClassroomId ?? null;
   }
-  for (const choice of draftRooms) {
+  for (const choice of [...restoredRooms,...draftRooms]) {
     const slot = result.slots[choice.index];
     if (!slot || slot.sessionType !== 'lab') throw badRequest('Select a practical in this preview.');
     const room = rooms.find(r=>r.id===choice.roomId);
@@ -247,6 +275,12 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
   }));
   const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:true});
+  const unavailable = result.slots.filter(s=>!isAvailable(availability,s.professorId,s.weekday,periods.find(p=>p.period===s.period)));
+  if (unavailable.length) {
+    report.conflicts.availability = unavailable.map(s=>({divisionId:s.divisionId,subjectId:s.subjectId,weekday:s.weekday,period:s.period}));
+    report.hardCount += unavailable.length;
+    report.canApply = false;
+  }
   if (roomConflicts.length) {
     report.conflicts.classroom.push(...roomConflicts);
     report.hardCount += roomConflicts.length;

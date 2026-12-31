@@ -14,7 +14,7 @@ import { TheoryAllocationDialog } from './TheoryAllocationDialog';
  * Who teaches what — the ONLY place subjects are tied to professors.
  * Rows are subjects, columns are divisions, each cell picks that division's professor for that subject.
  */
-export function TeachingAssignments({ cls }) {
+export function TeachingAssignments({ cls, onSaved }) {
   const toast = useToast(); const qc = useQueryClient();
   const q = useQuery({ queryKey: ['tt', 'assignments', cls.deptId, cls.semester], queryFn: () => api.get('/timetable/assignments', { deptId: cls.deptId, semester: cls.semester }) });
   const [pick, setPick] = useState({}); // `${subjectId}|${divisionId}` -> professorId | ''
@@ -26,12 +26,12 @@ export function TeachingAssignments({ cls }) {
     .map((t) => ({ subjectId: s.id, divisionId: t.divisionId, professorId: pick[`${s.id}|${t.divisionId}`] || null }))), [pick, q.data]);
   const setMentor = useMutation({
     mutationFn: ({ divisionId, professorId }) => api.put(`/timetable/divisions/${divisionId}/mentor`, { professorId: professorId || null }),
-    onSuccess: () => { toast.success('Class teacher updated'); qc.invalidateQueries({ queryKey: ['tt'] }); },
+    onSuccess: () => { toast.success('Class teacher updated'); qc.invalidateQueries({ queryKey: ['tt'] }); onSaved?.(); },
     onError: (e) => toast.error(e.message),
   });
   const save = useMutation({
     mutationFn: () => api.put('/timetable/assignments', { deptId: cls.deptId, semester: cls.semester, assignments: changed }),
-    onSuccess: (r) => { toast.success('Teaching assignments saved', r.changed ? `${r.changed} cell(s) changed — their lectures were removed from the timetable. Generate the timetable again.` : undefined); setPick({}); qc.invalidateQueries({ queryKey: ['tt'] }); },
+    onSuccess: (r) => { toast.success('Teaching assignments saved', r.changed ? `${r.changed} cell(s) changed — preview will be checked again.` : undefined); setPick({}); qc.invalidateQueries({ queryKey: ['tt'] }); onSaved?.(); },
     onError: (e) => toast.error(e.message, e.details?.map((d) => d.message).join(' · ')),
   });
   if (q.isLoading) return <Skeleton className="h-72" />;

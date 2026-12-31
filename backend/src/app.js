@@ -62,7 +62,10 @@ export function createApp() {
   // Broad per-IP ceiling (sized for a campus NAT). Per-user limits are applied after auth in each router.
   app.use('/api', limiter({ windowMs: config.rate.globalWindowMs, limit: config.rate.globalMax, message: { error: 'Too many requests, slow down.' } }));
   // rawBody is kept only for the payment webhook so its HMAC signature can be checked byte-for-byte
-  app.use(express.json({ limit: '200kb', strict: true, verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = buf; } }));
+  const standardJson = express.json({ limit: '200kb', strict: true, verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = buf; } });
+  const timetableJson = express.json({ limit: '1mb', strict: true });
+  app.use((req,res,next) => (req.method==='POST' && /^\/api\/timetable\/generate(?:\?|$)/.test(req.originalUrl)
+    ? timetableJson : standardJson)(req,res,next));
 
   // Uploaded branding + profile images. nosniff + sandbox CSP stop any content-type confusion attack.
   app.use(

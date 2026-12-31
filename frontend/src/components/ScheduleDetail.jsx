@@ -30,7 +30,7 @@ export function ScheduleDetail({ cls, division, subjectId, slot, preview, onClos
       if (slot.id && !preview) await api.put('/timetable/slots/'+slot.id+'/lab-room',{roomId:id});
     }
     return 'saved';
-  },onSuccess:r=>{if(r==='draft'){toast.success('Lab selected for preview');onClose();}else{toast.success('Assignment updated');refresh();}},onError:failure});
+  },onSuccess:r=>{if(r==='draft'){qc.invalidateQueries({queryKey:['tt']});toast.success('Lab selected for preview');onClose();}else{toast.success('Assignment updated');refresh();}},onError:failure});
   const available=(rooms.data||[]).filter(r=>r.is_available);
   const labs=available.filter(r=>r.room_type!=='CLASSROOM' && (!subject?.labType || r.room_type===subject.labType) &&
     (!r.subjectIds?.length || r.subjectIds.includes(subjectId)));
@@ -59,7 +59,7 @@ export function ScheduleDetail({ cls, division, subjectId, slot, preview, onClos
       </Select></Field>}
       {slot?.tentative && <p className="text-xs text-muted-foreground">Draft placement. Assign faculty, then generate a new preview.</p>}
       {onMove && slot && (preview ? slot.draftIndex!=null : !!slot.id) && !slot.locked && <Button variant="outline" size="sm" onClick={onMove}>Move this session</Button>}
-      {(faculty!==undefined || home!==undefined) && <p className="text-xs text-muted-foreground">Faculty and classroom changes update saved settings. Regenerate the preview afterward.</p>}
+      {(faculty!==undefined || home!==undefined) && <p className="text-xs text-muted-foreground">Faculty and classroom changes update saved settings. The preview will be checked again.</p>}
     </div>
   </Dialog>;
 }

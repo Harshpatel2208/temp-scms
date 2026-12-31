@@ -6,12 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/form';
 import { useToast } from '@/components/ui/toast';
 
-export function TheoryAllocationDialog({ cls, subject, teacher, division, professors, onClose }) {
+export function TheoryAllocationDialog({ cls, subject, teacher, division, professors, onClose, onSaved }) {
   const qc = useQueryClient(); const toast = useToast();
   const [rows, setRows] = useState(() => teacher.allocations?.length ? teacher.allocations : [{ professorId: teacher.professorId || '', periods: subject.lectureHours || 1 }]);
   const total = rows.reduce((n, r) => n + Number(r.periods || 0), 0);
   const save = useMutation({ mutationFn: () => api.put('/timetable/theory-allocations', { deptId: cls.deptId, semester: cls.semester, subjectId: subject.id, divisionId: teacher.divisionId, allocations: rows.map(r => ({ ...r, periods: Number(r.periods) })) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['tt'] }); toast.success('Theory allocation saved'); onClose(); }, onError: e => toast.error(e.message) });
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['tt'] }); toast.success('Theory allocation saved'); onSaved?.(); onClose(); }, onError: e => toast.error(e.message) });
   const update = (i, patch) => setRows(old => old.map((r, j) => i === j ? { ...r, ...patch } : r));
   const valid = total === subject.lectureHours && rows.every(r => r.professorId && Number.isInteger(Number(r.periods)) && Number(r.periods) > 0) && new Set(rows.map(r => r.professorId)).size === rows.length;
   return <Dialog open onClose={onClose} title="Split theory faculty" description={`${subject.name} · Division ${division?.name}`}

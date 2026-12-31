@@ -33,8 +33,7 @@ export default function TimetableManager() {
   const [assignmentView, setAssignmentView] = useState(false);
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [draftMoves, setDraftMoves] = useState([]);
-  const [draftRooms,setDraftRooms]=useState([]);
+  const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
   const [sel, setSel] = useState(null);
   const [adding, setAdding] = useState(null);
@@ -62,14 +61,23 @@ export default function TimetableManager() {
   };
 
   const gen = useMutation({
-    mutationFn: ({ commit, seed, moves = [], roomChoices = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, draftRooms:roomChoices, ...(seed && { seed }) }),
+    mutationFn: ({ commit, seed, moves = [], roomChoices = [], positions = [], acknowledge = false }) => api.post('/timetable/generate', { deptId: cls.deptId, semester: cls.semester, commit, acknowledge, draftMoves: moves, draftRooms:roomChoices, draftPositions:positions, ...(seed && { seed }) }),
     onSuccess: (r, variables) => {
+      setNeedsReview(false);
       setSel(null);
-      if (r.committed) { setPreview(null); setDraftMoves([]); setDraftRooms([]); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
-      else { setPreview(r); setDraftMoves(variables.moves || []); setDraftRooms(variables.roomChoices || []); }
+      if (r.committed) { setPreview(null); toast.success(`Timetable saved — ${r.placed} lectures placed${r.kept ? `, ${r.kept} locked kept` : ''}`); refresh(); }
+      else { setPreview(r); }
     },
     onError: err,
   });
+  const positions = () => (preview?.slots || []).filter(s=>s.draftIndex!=null).map(s=>({
+    divisionId:s.divisionId,subjectId:s.subjectId,sessionType:s.sessionType,batchKey:s.batchKey ?? null,
+    weekday:s.weekday,period:s.period,roomId:s.sessionType==='lab' ? s.roomId ?? null : null
+  }));
+  const revalidatePreview = () => {
+    if (preview) { setNeedsReview(true); gen.mutate({commit:false,seed:preview.seed,positions:positions()}); }
+    setSel(null);
+  };
   const place = useMutation({ mutationFn: (b) => withForce((force) => api.put('/timetable/slots', { ...b, ...(force && { force: true }) })), onSuccess: () => { setAdding(null); refresh(); }, onError: err });
   const move = useMutation({ mutationFn: ({ id, weekday, period, roomId }) => withForce((force) => api.post(`/timetable/slots/${id}/move`, { weekday, period, ...(roomId !== undefined && { roomId }), ...(force && { force: true }) })), onSuccess: () => { setSel(null); refresh(); }, onError: err });
   const lock = useMutation({ mutationFn: ({ id, locked }) => api.post(`/timetable/slots/${id}/lock`, { locked }), onSuccess: (_r, v) => { setSel((s) => s && { ...s, locked: v.locked }); refresh(); }, onError: err });
@@ -101,7 +109,7 @@ export default function TimetableManager() {
   const onCell = (weekday, period, slot) => {
     if (preview) {
       if (slot) { if (sel?.draftIndex != null && !slot) return; setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
-      if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [...draftMoves, { index: sel.draftIndex, weekday, period }], roomChoices:draftRooms });
+      if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [{ index: sel.draftIndex, weekday, period }], positions:positions() });
       return;
     }
     if (!sel) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); else setAdding({ weekday, period }); return; }
@@ -127,9 +135,9 @@ export default function TimetableManager() {
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'schedule', label: 'Timetable', icon: Wand2 }, { value: 'teachers', label: 'Who teaches what', icon: Users }]} />
       {tab === 'teachers' ? (user?.role === 'admin' ? <div className="space-y-3">
         <Button variant="outline" onClick={() => setAssignmentView(v => !v)}>{assignmentView ? 'Show faculty directory' : 'Edit division assignments'}</Button>
-        {assignmentView ? <TeachingAssignments cls={cls} /> : <FacultyDirectory />}
+        {assignmentView ? <TeachingAssignments cls={cls} onSaved={revalidatePreview} /> : <FacultyDirectory />}
       </div> : <TeachingAssignments cls={cls} />) : !divisions.length ? <EmptyState title="No divisions in this class yet" hint="The administrator creates divisions (A, B…) and assigns students in Timetable setup." /> : (<>
-        <DivisionClassrooms key={clsKey} cls={cls} onSaved={()=>{setPreview(null);setDraftMoves([]);setDraftRooms([]);setSel(null);}} />
+        <DivisionClassrooms key={clsKey} cls={cls} onSaved={revalidatePreview} />
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Tabs value={String(divId)} onChange={(v) => { setDivId(Number(v)); setSel(null); }} items={divisions.map((d) => ({ value: String(d.id), label: `Division ${d.name}`, count: d.students }))} />
           <p className="text-xs text-muted-foreground">{subjects.data?.length || 0} subjects · {needed} lectures/week per division</p>
@@ -140,13 +148,15 @@ export default function TimetableManager() {
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => {setPreview(null);setDraftMoves([]);setDraftRooms([]);}}><X className="h-4 w-4" />Discard</Button>
+              <Button variant="outline" onClick={() => {setPreview(null);}}><X className="h-4 w-4" />Discard</Button>
               <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
-              <Button disabled={!preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
+              <Button disabled={needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
-                if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, moves: draftMoves, roomChoices:draftRooms, acknowledge: warn });
+                if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
             </div>
+            {needsReview && <div className="w-full text-xs text-warning">Settings changed. Your layout is kept while it is checked.
+              <Button size="sm" variant="outline" className="ml-2" onClick={revalidatePreview} loading={gen.isPending}>Recheck preview</Button></div>}
           </CardContent></Card>
         )}
 
@@ -198,10 +208,10 @@ export default function TimetableManager() {
       {detail && cls && divisions.find(d=>d.id===detail.divisionId) && <ScheduleDetail
         key={detail.divisionId+'|'+detail.subjectId+'|'+(detail.slot?.draftIndex ?? detail.slot?.id ?? '')}
         cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview}
-        onClose={()=>setDetail(null)} onChanged={()=>{setPreview(null);setDraftMoves([]);setDraftRooms([]);}}
+        onClose={()=>setDetail(null)} onChanged={revalidatePreview}
         onMove={()=>{setSel(detail.slot);setDetail(null);}}
-        onDraftRoom={(index,roomId)=>{const choices=[...draftRooms.filter(x=>x.index!==index),{index,roomId}];
-          return gen.mutateAsync({commit:false,seed:preview.seed,moves:draftMoves,roomChoices:choices});}} />}
+        onDraftRoom={(index,roomId)=>gen.mutateAsync({commit:false,seed:preview.seed,
+          positions:positions(),roomChoices:[{index,roomId}]})} />}
       <Dialog open={!!adding} onClose={() => setAdding(null)} title="Add a lecture" description={adding && `${WEEKDAYS[adding.weekday]} · period ${adding.period}`}
         footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId })}>Add</Button></>}>
         <div className="space-y-4">
