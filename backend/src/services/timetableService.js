@@ -773,12 +773,13 @@ export async function studentTimetable(c, studentId) {
   const base = { config: cfg, periods: buildPeriods(cfg) };
   if (!me?.division_id) return { ...base, division: null, slots: [] };
   const slots = await listSlots(c, 't.division_id=$1', [me.division_id]);
-  const memberships = (await c.query(`SELECT b.subject_id,b.batch_number FROM practical_batch_students m
+  const memberships = (await c.query(`SELECT b.id FROM practical_batch_students m
     JOIN practical_batches b ON b.id=m.batch_id WHERE m.student_id=$1 AND (b.division_id=$2 OR b.division_id IS NULL)`, [studentId,me.division_id])).rows;
   const registered = new Set((await c.query("SELECT subject_id FROM registrations WHERE student_id=$1 AND status='registered'", [studentId])).rows.map(r=>r.subject_id));
-  const visible = slots.filter(s=>s.subjectKind !== 'elective' || registered.has(s.subjectId)).map(s=>({
-    ...s, isMyBatch: s.sessionType === 'lab' && memberships.some(b=>
-      (b.subject_id === s.subjectId || (b.subject_id == null && s.subjectKind === 'core')) && s.batchKey?.endsWith(String(b.batch_number)))
+  const myBatches = new Set(memberships.map(b=>b.id));
+  const visible = slots.filter(s=>(s.subjectKind !== 'elective' || registered.has(s.subjectId)) &&
+    (s.sessionType !== 'lab' || (s.batchId != null && myBatches.has(s.batchId)))).map(s=>({
+    ...s, isMyBatch: s.sessionType === 'lab' && myBatches.has(s.batchId)
   }));
   return { ...base, division: { id: me.division_id, name: me.name, fixedClassroomName: me.fixed_classroom, label: `${me.dept} S${me.semester}-${me.name}` }, slots: visible };
 }

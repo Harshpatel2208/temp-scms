@@ -115,6 +115,13 @@ r.post(
     const result = await withTransaction(async (c) => {
       // The class roster is derived server-side; client ids are only accepted if they belong to it.
       const batch = req.body.batchId ? await practicalBatch(c,subjectId,divisionId,req.body.batchId) : null;
+      const scheduled = (await c.query(`SELECT session_type,batch_id FROM timetable_slots
+        WHERE subject_id=$1 AND division_id=$2 AND weekday=EXTRACT(DOW FROM $3::date)::int AND period=$4`,
+        [subjectId,divisionId,date,slot])).rows;
+      if (scheduled.some(s=>s.session_type==='lab') && !batch)
+        throw badRequest('Select the scheduled practical batch before marking attendance.');
+      if (batch && scheduled.length && !scheduled.some(s=>s.session_type==='lab' && s.batch_id===batch.id))
+        throw badRequest('This batch is not scheduled for the selected period.');
       const roster = req.body.batchId ? await practicalRoster(c,batch.id)
         : await classRoster(c, { ...subject, scopeIds: divisionId ? [divisionId] : null });
       const allowed = new Set(roster.map((x) => x.id));
