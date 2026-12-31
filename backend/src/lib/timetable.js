@@ -2,12 +2,17 @@
 // No I/O here so everything can be unit-tested and reused by the seed script.
 
 export const DEFAULT_CONFIG = {
-  periodsPerDay: 7,
+  periodsPerDay: 6,
+  dailyPeriods: {1:6,2:6,3:6,4:6,5:6,6:4},
   startTime: '09:00',
-  periodMinutes: 50,
-  breaks: [{ afterPeriod: 4, minutes: 40 }],
-  workingDays: [1, 2, 3, 4, 5],
+  periodMinutes: 55,
+  breaks: [{ afterPeriod: 2, minutes: 10 }, { afterPeriod: 4, minutes: 30 }],
+  workingDays: [1, 2, 3, 4, 5, 6],
 };
+
+export const periodsOnDay = (cfg, day) => !cfg.workingDays.includes(day) ? 0 :
+  (cfg.dailyPeriods?.[day] ?? (day===6 ? Math.min(4,cfg.periodsPerDay) : cfg.periodsPerDay));
+export const validDayPeriod = (cfg, day, period) => period>=1 && period<=periodsOnDay(cfg,day);
 
 const pad = (n) => String(n).padStart(2, '0');
 export const toMin = (t) => { const [h, m] = String(t).split(':'); return Number(h) * 60 + Number(m); };
@@ -141,7 +146,7 @@ export function generateTimetable({ divisions, lessons, config = DEFAULT_CONFIG,
       .filter((l) => l.count > 0)
       .map((l) => {
         let usable = 0;
-        for (const d of config.workingDays) for (const p of periods) if (isAvailable(availability, l.professorId, d, p)) usable++;
+        for (const d of config.workingDays) for (const p of periods) if (validDayPeriod(config,d,p.period) && isAvailable(availability, l.professorId, d, p)) usable++;
         return { l, key: usable - l.count * 0.5 + rand() * 3 };
       })
       .sort((a, b) => a.key - b.key)
@@ -156,6 +161,7 @@ export function generateTimetable({ divisions, lessons, config = DEFAULT_CONFIG,
         for (const d of config.workingDays) {
           for (const per of periods) {
             const p = per.period;
+            if (!validDayPeriod(config,d,p)) continue;
             if (s.divBusy.has(k3(q.divisionId, d, p)) || s.profBusy.has(k3(q.professorId, d, p))) continue;
             if (!isAvailable(availability, q.professorId, d, per)) continue;
             const room = pickRoom(s, rooms, q.divisionId, d, p, size.get(q.divisionId) || 0, home.get(q.divisionId));
@@ -195,6 +201,7 @@ export function validatePlacement({ slots, candidate, config, availability, room
   const problems = [];
   if (!per) return [{ code: 'BAD_PERIOD', message: `Period ${candidate.period} does not exist` }];
   if (!config.workingDays.includes(candidate.weekday)) problems.push({ code: 'NOT_WORKING_DAY', message: 'That day is not a working day' });
+  if (!validDayPeriod(config,candidate.weekday,candidate.period)) problems.push({code:'DAY_PERIOD_LIMIT',message:'That period is outside this day’s timetable'});
   for (const x of slots) {
     if (x.id === ignoreSlotId || x.weekday !== candidate.weekday || x.period !== candidate.period) continue;
     if (x.divisionId === candidate.divisionId) problems.push({ code: 'DIVISION_BUSY', message: 'This division already has a class in that period' });
@@ -214,6 +221,7 @@ export function suggestMoves({ slot, slots, config, availability, rooms = [], si
   const out = [];
   for (const d of config.workingDays) {
     for (const per of periods) {
+      if (!validDayPeriod(config,d,per.period)) continue;
       if (d === slot.weekday && per.period === slot.period) continue;
       if (s.divBusy.has(k3(slot.divisionId, d, per.period)) || s.profBusy.has(k3(slot.professorId, d, per.period))) continue;
       if (!isAvailable(availability, slot.professorId, d, per)) continue;

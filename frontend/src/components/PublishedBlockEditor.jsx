@@ -6,6 +6,7 @@ import { Field, Select } from '@/components/ui/form';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { WEEKDAYS } from '@/lib/utils';
+import { periodsOnDay } from '@/lib/dayGrid';
 
 export function PublishedBlockEditor({ cls, division, slot, subjects, rooms, periods, config, slots, onClose, onSaved }) {
   const toast=useToast();
@@ -44,7 +45,7 @@ export function PublishedBlockEditor({ cls, division, slot, subjects, rooms, per
         <Field label="Session type"><Select value={type} onChange={e=>{setType(e.target.value);setRoom('');setBatch('');}}>
           <option value="theory" disabled={!subject?.lectureHours}>Theory</option><option value="lab" disabled={!subject?.labHours}>Practical</option></Select></Field>
         <Field label="Day"><Select value={day} onChange={e=>setDay(Number(e.target.value))}>{config.workingDays.map(d=><option key={d} value={d}>{WEEKDAYS[d]}</option>)}</Select></Field>
-        <Field label="Period"><Select value={period} onChange={e=>setPeriod(Number(e.target.value))}>{periods.map(p=><option key={p.period} value={p.period}>P{p.period} · {p.start}</option>)}</Select></Field>
+        <Field label="Period"><Select value={period} onChange={e=>setPeriod(Number(e.target.value))}>{periods.filter(p=>p.period<=periodsOnDay(config,day)-(type==='lab'?1:0)).map(p=><option key={p.period} value={p.period}>P{p.period} · {p.start}</option>)}</Select></Field>
         <Field label="Faculty"><Select value={faculty || ''} onChange={e=>setFaculty(e.target.value)}>
           <option value="">Choose faculty</option>{options.data?.teachers.map(t=><option key={t.id} value={t.id} disabled={t.busy}>
             {t.name} · {t.assigned}/{t.limit} h{t.busyLabel ? ' · '+t.busyLabel : ''}</option>)}</Select></Field>

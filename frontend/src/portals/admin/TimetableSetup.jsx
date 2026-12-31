@@ -233,14 +233,24 @@ function GridSettings() {
   const q = useQuery({ queryKey: ['tt', 'config'], queryFn: () => api.get('/timetable/config') });
   const [f, setF] = useState(null);
   useEffect(() => { if (q.data) setF(structuredClone(q.data.config)); }, [q.data]);
-  const save = useMutation({ mutationFn: () => api.put('/timetable/config', { ...f, periodsPerDay: +f.periodsPerDay, periodMinutes: +f.periodMinutes, breaks: f.breaks.map((b) => ({ afterPeriod: +b.afterPeriod, minutes: +b.minutes })) }), onSuccess: (r) => { toast.success('Timetable grid saved', r.removedSlots ? `${r.removedSlots} lecture(s) outside the new grid were removed — regenerate.` : undefined); qc.invalidateQueries({ queryKey: ['tt'] }); }, onError: (e) => toast.error(e.message, e.details?.map((d) => d.message).join(' · ')) });
+  const save = useMutation({ mutationFn: (removeInvalid=false) => {
+    const dailyPeriods=Object.fromEntries(f.workingDays.map(d=>[d,+(f.dailyPeriods?.[d] ?? (d===6 ? 4 : f.periodsPerDay))]));
+    return api.put('/timetable/config'+(removeInvalid ? '?removeInvalid=1' : ''), { ...f, dailyPeriods,
+      periodsPerDay:Math.max(...Object.values(dailyPeriods)), periodMinutes:+f.periodMinutes,
+      breaks:f.breaks.map(b=>({afterPeriod:+b.afterPeriod,minutes:+b.minutes})) });
+  }, onSuccess: (r) => { toast.success('Timetable grid saved', r.removedSlots ? `${r.removedSlots} out-of-range periods removed. Regenerate affected timetables.` : undefined); qc.invalidateQueries({ queryKey: ['tt'] }); },
+  onError: (e) => {
+    if (e.code==='DAY_LIMIT_REMOVAL') {
+      if (confirm(e.message+' This permanently removes those saved periods. Continue?')) save.mutate(true);
+    } else toast.error(e.message, Array.isArray(e.details) ? e.details.map(d=>d.message).join(' · ') : undefined);
+  } });
   if (!f) return <Skeleton className="h-64" />;
-  const toggleDay = (d) => setF((s) => ({ ...s, workingDays: s.workingDays.includes(d) ? s.workingDays.filter((x) => x !== d) : [...s.workingDays, d].sort() }));
+  const toggleDay = (d) => setF((s) => ({ ...s, dailyPeriods:{...s.dailyPeriods,[d]:s.dailyPeriods?.[d] ?? (d===6 ? 4 : 6)},
+    workingDays: s.workingDays.includes(d) ? s.workingDays.filter((x) => x !== d) : [...s.workingDays, d].sort() }));
   return (
-    <Card><CardHeader><div><CardTitle>Day layout</CardTitle><CardDescription>Applies to every division, professor and student. Changing it removes lectures that no longer fit.</CardDescription></div><Button onClick={() => save.mutate()} loading={save.isPending}><Save className="h-4 w-4" />Save</Button></CardHeader>
+    <Card><CardHeader><div><CardTitle>Day layout</CardTitle><CardDescription>Applies to every division, professor and student. Removing saved periods requires confirmation.</CardDescription></div><Button onClick={() => save.mutate(false)} loading={save.isPending}><Save className="h-4 w-4" />Save</Button></CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Periods per day"><Input type="number" min={1} max={12} value={f.periodsPerDay} onChange={(e) => setF({ ...f, periodsPerDay: e.target.value })} /></Field>
           <Field label="First period starts"><Input type="time" value={f.startTime} onChange={(e) => setF({ ...f, startTime: e.target.value })} /></Field>
           <Field label="Period length (minutes)"><Input type="number" min={20} max={180} step={5} value={f.periodMinutes} onChange={(e) => setF({ ...f, periodMinutes: e.target.value })} /></Field>
         </div>
@@ -252,6 +262,12 @@ function GridSettings() {
         </div>
         <div className="space-y-2"><p className="text-sm font-medium">Working days</p>
           <div className="flex flex-wrap gap-2">{[1, 2, 3, 4, 5, 6, 0].map((d) => <button key={d} onClick={() => toggleDay(d)} className={cn('rounded-lg border px-3 py-1.5 text-sm', f.workingDays.includes(d) ? 'border-primary bg-primary/10 font-medium text-primary' : 'text-muted-foreground')}>{WEEKDAYS[d]}</button>)}</div></div>
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[...f.workingDays].sort((a,b)=>(a+6)%7-(b+6)%7).map(d=><Field key={d} label={WEEKDAYS[d]+' periods'}>
+            <Input type="number" min={1} max={12} value={f.dailyPeriods?.[d] ?? (d===6 ? 4 : f.periodsPerDay)}
+              onChange={e=>setF({...f,dailyPeriods:{...f.dailyPeriods,[d]:e.target.value}})} />
+          </Field>)}
+        </div>
         {q.data && <div className="rounded-lg bg-muted/50 p-3 text-xs"><p className="mb-1 font-medium">Current periods</p><p className="tabular text-muted-foreground">{q.data.periods.map((p) => `P${p.period} ${p.start}–${p.end}`).join('  ·  ')}</p></div>}
       </CardContent></Card>
   );

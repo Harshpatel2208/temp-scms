@@ -20,8 +20,10 @@ function assertNoClashes(slots) {
 }
 
 describe('period grid', () => {
-  test('default grid is 09:00–15:30 with a break after period 4', () => {
-    assert.deepEqual(periods.map((p) => [p.start, p.end]), [['09:00', '09:50'], ['09:50', '10:40'], ['10:40', '11:30'], ['11:30', '12:20'], ['13:00', '13:50'], ['13:50', '14:40'], ['14:40', '15:30']]);
+  test('default grid has six 55-minute periods on weekdays and four on Saturday', () => {
+    assert.deepEqual(periods.map((p) => [p.start, p.end]), [['09:00', '09:55'], ['09:55', '10:50'], ['11:00', '11:55'], ['11:55', '12:50'], ['13:20', '14:15'], ['14:15', '15:10']]);
+    assert.equal(cfg.dailyPeriods[1],6);
+    assert.equal(cfg.dailyPeriods[6],4);
   });
   test('grid follows the admin config', () => {
     const p = buildPeriods({ periodsPerDay: 4, startTime: '08:30', periodMinutes: 60, breaks: [], workingDays: [1] });
@@ -76,7 +78,7 @@ describe('generator', () => {
     assert.ok(r.slots.filter((s) => s.professorId === 'prof2').every((s) => s.weekday !== 5));
   });
   test('reports lectures that cannot be placed instead of breaking a rule', () => {
-    const availability = availabilityFromRows([{ professorId: 'prof1', weekday: 1, start: '09:00', end: '10:40' }]); // only 2 usable periods/week
+    const availability = availabilityFromRows([{ professorId: 'prof1', weekday: 1, start: '09:00', end: '10:50' }]); // only 2 usable periods/week
     const r = generateTimetable({ divisions: mkDivs(2), lessons, rooms, availability, seed: 1 });
     const missing = r.unplaced.filter((u) => u.subjectId === 1).reduce((a, u) => a + u.missing, 0);
     assert.equal(missing, 8 - 2);

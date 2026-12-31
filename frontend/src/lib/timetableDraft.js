@@ -1,4 +1,5 @@
 // Edit an unpublished snapshot. Full cross-semester validation is required before publishing.
+import { periodsOnDay } from './dayGrid.js';
 export function moveDraftSession(slots, index, weekday, period, config, periods) {
   const slot = slots.find(s => s.draftIndex === index);
   if (!slot || slot.locked) throw new Error('Select an unlocked draft session.');
@@ -8,7 +9,7 @@ export function moveDraftSession(slots, index, weekday, period, config, periods)
   if (group.some(s => s.locked)) throw new Error('This session includes a locked slot.');
   const offset = period - Math.min(...group.map(s => s.period));
   const moved = group.map(s => ({ ...s, weekday, period: s.period + offset }));
-  if (!config.workingDays.includes(weekday) || moved.some(s => !periods.some(p => p.period === s.period)))
+  if (!config.workingDays.includes(weekday) || moved.some(s => s.period>periodsOnDay(config,weekday) || !periods.some(p => p.period === s.period)))
     throw new Error('Choose a working period.');
   if (slot.sessionType === 'lab' && moved.length === 2) {
     const ordered = moved.map(s => periods.find(p => p.period === s.period)).sort((a,b) => a.period-b.period);

@@ -1,4 +1,4 @@
-import { buildPeriods } from './timetable.js';
+import { buildPeriods, validDayPeriod } from './timetable.js';
 import { weeklyWorkload } from './timetableHours.js';
 
 /** Validate all periods occupied by a block against the rest of the timetable. */
@@ -7,7 +7,7 @@ export function checkBlock({ block, slots, config, room, batchSize = 0, limit = 
   const duration = block.sessionType === 'lab' ? 2 : 1;
   const occupied = Array.from({ length: duration }, (_, i) => block.period + i);
   const hard = [];
-  if (!config.workingDays.includes(block.weekday) || occupied.some(p => !periods.some(x => x.period === p)))
+  if (!config.workingDays.includes(block.weekday) || occupied.some(p => !validDayPeriod(config,block.weekday,p) || !periods.some(x => x.period === p)))
     hard.push('The requested periods are outside the timetable');
   if (duration === 2 && periods[block.period - 1]?.endMin !== periods[block.period]?.startMin)
     hard.push('A practical requires two consecutive periods without a break');

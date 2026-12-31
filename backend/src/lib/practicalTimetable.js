@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG, rng } from './timetable.js';
+import { buildPeriods, generateTimetable, isAvailable, DEFAULT_CONFIG, rng, validDayPeriod } from './timetable.js';
 import { balancedBatches } from './timetableHours.js';
 import { alternative, divisionConflict, lessonLookup } from './electiveScheduling.js';
 import { scheduleCoreRotations } from './coreLabRotation.js';
@@ -20,6 +20,7 @@ function scheduleOptions({ lessons, occupied, classrooms, divisions, config, ava
       const pending = [...subjects.values()].filter(q => q.length).map(q => q[0]);
       let best = null;
       for (const day of config.workingDays) for (const p of periods) {
+        if (!validDayPeriod(config,day,p.period)) continue;
         const busy = occupied.filter(s => s.weekday === day && s.period === p.period);
         const usedProf = new Set(busy.map(s => s.professorId));
         const usedRoom = new Set(busy.map(s => s.roomId));
@@ -155,6 +156,7 @@ function generatePracticalAttempt({ divisions, lessons, theoryLessons = lessons,
       if (subjectDays.has(day)) continue;
       for (let i=0; i<periods.length-1; i++) {
         const pair = [periods[i],periods[i+1]];
+        if (!validDayPeriod(config,day,pair[1].period)) continue;
         // Practicals occupy the timetable's paired blocks: P1–P2,
         // P3–P4, P5–P6. Never create a P2–P3 block.
         if (pair[0].period % 2 === 0) continue;

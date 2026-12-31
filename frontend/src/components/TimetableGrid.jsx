@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { Coffee } from 'lucide-react';
 import { cn, WEEKDAYS } from '@/lib/utils';
+import { periodsOnDay } from '@/lib/dayGrid';
 
 const hue = (id) => (Number(id) * 47 + 13) % 360;
 export const subjectStyle = (id, dashed) => ({
@@ -54,6 +55,7 @@ export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick
                 <tr className="border-t">
                   <th scope="row" className="px-3 py-2 align-top"><p className="text-sm font-semibold">P{p.period}</p><p className="tabular text-[10px] font-normal text-muted-foreground">{p.start}–{p.end}</p></th>
                   {days.map((d) => {
+                    if (p.period>periodsOnDay(config,d)) return <td key={d} className="bg-muted/40 p-2 text-center text-xs text-muted-foreground">—</td>;
                     const entries = at.get(`${d}|${p.period}`) || [];
                     const isSel = selected && selected.weekday === d && selected.period === p.period;
                     return (

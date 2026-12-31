@@ -5,6 +5,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Field, Select, Input } from '@/components/ui/form';
 import { WEEKDAYS } from '@/lib/utils';
+import { periodsOnDay } from '@/lib/dayGrid';
 import { Badge } from '@/components/ui/badge';
 
 export function BlockEditor({ slot, slots, subjects, rooms, config, division, semester, onClose, onSaved, onClear, onToggleLock, onSelectSlot }) {
@@ -67,7 +68,7 @@ export function BlockEditor({ slot, slots, subjects, rooms, config, division, se
         </div>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Day"><Select value={form.weekday} onChange={e=>change({weekday:+e.target.value})}>{config.workingDays.map(d=><option key={d} value={d}>{WEEKDAYS[d]}</option>)}</Select></Field>
-          <Field label="Period"><Input type="number" min={1} max={config.periodsPerDay-(form.sessionType==='lab'?1:0)} value={form.period} onChange={e=>change({period:+e.target.value})}/></Field>
+          <Field label="Period"><Input type="number" min={1} max={periodsOnDay(config,form.weekday)-(form.sessionType==='lab'?1:0)} value={form.period} onChange={e=>change({period:+e.target.value})}/></Field>
         </div>
         {form.sessionType==='lab' && <>
           <Field label="Batch"><Select value={form.batchKey} onChange={e=>change({batchKey:e.target.value})}><option value="">Choose batch</option>{batchKeys.map(k=><option key={k}>{k}</option>)}</Select></Field>

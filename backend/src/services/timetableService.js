@@ -8,7 +8,7 @@ import { assignUnallocatedFaculty } from '../lib/autoFaculty.js';
 import { evaluateWorkload } from './workloadService.js';
 import { HttpError, badRequest, forbidden, notFound, conflict } from '../utils.js';
 import {
-  DEFAULT_CONFIG, buildPeriods, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, suggestMoves,
+  DEFAULT_CONFIG, buildPeriods, periodsOnDay, validDayPeriod, availabilityFromRows, generateTimetable, validatePlacement, analyzeTimetable, suggestMoves,
   previewAvailabilityImpact, toMin, isAvailable,
 } from '../lib/timetable.js';
 
@@ -16,12 +16,15 @@ import {
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const configSchema = z.object({
   periodsPerDay: z.number().int().min(1).max(12),
+  dailyPeriods: z.record(z.string().regex(/^[0-6]$/),z.number().int().min(1).max(12)).optional(),
   startTime: time,
   periodMinutes: z.number().int().min(20).max(180),
   breaks: z.array(z.object({ afterPeriod: z.number().int().min(1).max(11), minutes: z.number().int().min(5).max(120) }).strict()).max(6),
   workingDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
 }).strict().superRefine((v, ctx) => {
   if (new Set(v.workingDays).size !== v.workingDays.length) ctx.addIssue({ code: 'custom', message: 'Duplicate working day' });
+  if (v.dailyPeriods && v.workingDays.some(d=>!v.dailyPeriods[d] || v.dailyPeriods[d]>v.periodsPerDay))
+    ctx.addIssue({code:'custom',message:'Set a valid period count for each working day'});
   if (new Set(v.breaks.map((b) => b.afterPeriod)).size !== v.breaks.length) ctx.addIssue({ code: 'custom', message: 'Duplicate break' });
   if (v.breaks.some((b) => b.afterPeriod >= v.periodsPerDay)) ctx.addIssue({ code: 'custom', message: 'A break must come between two periods' });
   if (toMin(v.startTime) + v.periodsPerDay * v.periodMinutes + v.breaks.reduce((a, b) => a + b.minutes, 0) > 24 * 60) ctx.addIssue({ code: 'custom', message: 'The day runs past midnight' });
@@ -30,14 +33,21 @@ export const configSchema = z.object({
 export async function getConfig(c) {
   const { rows } = await c.query("SELECT value FROM site_settings WHERE key='timetable'");
   const parsed = configSchema.safeParse(rows[0]?.value);
-  return parsed.success ? parsed.data : DEFAULT_CONFIG;
+  const cfg=parsed.success ? parsed.data : DEFAULT_CONFIG;
+  return {...cfg,dailyPeriods:Object.fromEntries(cfg.workingDays.map(d=>[d,periodsOnDay(cfg,d)]))};
 }
-export async function saveConfig(c, cfg, userId) {
+export async function saveConfig(c, cfg, userId, removeInvalid=false) {
+  cfg={...cfg,dailyPeriods:Object.fromEntries(cfg.workingDays.map(d=>[d,periodsOnDay(cfg,d)]))};
+  const invalid=await c.query(`SELECT count(*)::int AS count FROM timetable_slots
+    WHERE period > COALESCE(($1::jsonb ->> weekday::text)::int,0)`,[JSON.stringify(cfg.dailyPeriods)]);
+  if (invalid.rows[0].count && !removeInvalid)
+    throw conflict(`${invalid.rows[0].count} saved periods fall outside the new day limits. Confirm removal to save.`,'DAY_LIMIT_REMOVAL');
   await c.query(
     `INSERT INTO site_settings (key, value, updated_by, updated_at) VALUES ('timetable',$1,$2,now())
      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(cfg), userId]);
   // slots that no longer fit the new grid are dropped (they would be invisible/invalid)
-  const del = await c.query('DELETE FROM timetable_slots WHERE period > $1 OR NOT (weekday = ANY($2::int[]))', [cfg.periodsPerDay, cfg.workingDays]);
+  const del = removeInvalid ? await c.query(`DELETE FROM timetable_slots
+    WHERE period > COALESCE(($1::jsonb ->> weekday::text)::int,0)`,[JSON.stringify(cfg.dailyPeriods)]) : {rowCount:0};
   return { removedSlots: del.rowCount };
 }
 
@@ -257,7 +267,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   for (const [index,slot] of result.slots.entries()) {
     const pos = positionsByLesson.get(positionKey(slot))?.shift();
     if (!pos) continue;
-    if (!cfg.workingDays.includes(pos.weekday) || !periods.some(p=>p.period===pos.period))
+    if (!validDayPeriod(cfg,pos.weekday,pos.period) || !periods.some(p=>p.period===pos.period))
       throw badRequest('A draft position is outside the timetable.');
     slot.weekday=pos.weekday; slot.period=pos.period;
     if (slot.sessionType==='lab' && pos.roomId != null) restoredRooms.push({index,roomId:pos.roomId});
@@ -283,7 +293,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
           x.weekday===slot.weekday && x.period===slot.period && lessons.some(l=>l.divisionId===x.divisionId &&
             l.subjectId===x.subjectId && l.groupId===lesson.groupId)) : [slot];
     const offset = move.period - Math.min(...group.map(x => x.period));
-    if (!cfg.workingDays.includes(move.weekday) || group.some(x => !periods.some(p => p.period === x.period + offset && isAvailable(availability, x.professorId, move.weekday, p))))
+    if (!cfg.workingDays.includes(move.weekday) || group.some(x => !validDayPeriod(cfg,move.weekday,x.period+offset) || !periods.some(p => p.period === x.period + offset && isAvailable(availability, x.professorId, move.weekday, p))))
       throw badRequest('The selected period is outside working hours or faculty availability.');
     for (const x of group) { x.weekday = move.weekday; x.period += offset; }
   }
@@ -445,7 +455,7 @@ export async function publishDraft(c, { deptId, semester, revision, userId, ackn
   const all=[...locked,...slots];
   for (const s of all) {
     const sub=subMap.get(s.subjectId), key=`${s.subjectId}|${s.divisionId}`;
-    if (!scope.has(s.divisionId) || !sub || !eligible.has(s.professorId) || !cfg.workingDays.includes(s.weekday) || !periods.some(p=>p.period===s.period))
+    if (!scope.has(s.divisionId) || !sub || !eligible.has(s.professorId) || !validDayPeriod(cfg,s.weekday,s.period) || !periods.some(p=>p.period===s.period))
       throw conflict('A draft session has an invalid subject, faculty or period.');
     const split=s.sessionType==='theory' ? splits.filter(a=>a.subject_id===s.subjectId && a.division_id===s.divisionId) : [];
     const expected=auto.get(key) || teacherOf(sub,s.divisionId)?.professorId;

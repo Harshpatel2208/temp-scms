@@ -30,7 +30,7 @@ r.get('/config', asyncHandler(async (_req, res) => {
 }));
 
 r.put('/config', adminOnly, validate({ body: tt.configSchema }), asyncHandler(async (req, res) => {
-  const out = await withTransaction((c) => tt.saveConfig(c, req.body, req.user.id));
+  const out = await withTransaction((c) => tt.saveConfig(c, req.body, req.user.id, req.query.removeInvalid==='1'));
   await audit(req.user.id, 'timetable.config', 'site_settings', 'timetable', out);
   res.json(out);
 }));

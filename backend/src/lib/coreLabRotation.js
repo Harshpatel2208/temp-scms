@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isAvailable } from './timetable.js';
+import { isAvailable, validDayPeriod } from './timetable.js';
 import { divisionConflict } from './electiveScheduling.js';
 
 // Schedule three batches together. Each subject has one session per batch in
@@ -33,6 +33,7 @@ export function scheduleCoreRotations({ lessons, occupied, rooms, config, availa
         }
         permutationsOf([]);
         outer: for (const day of config.workingDays) for (const windows of permutations) {
+          if (windows.some(p=>!validDayPeriod(config,day,p.period+1))) continue;
           const added=[];
           let nodes=0;
           function place(i) {
