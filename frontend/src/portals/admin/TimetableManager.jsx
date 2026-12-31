@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Info, Lightbulb, Lock, LockOpen, Plus, Shuffle, Sparkles, Trash2, Users, Wand2, X } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -47,6 +47,8 @@ export default function TimetableManager() {
   const [checkedReport, setCheckedReport] = useState(null);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
+  const [issueFocus,setIssueFocus]=useState(null);
+  const gridRef=useRef(null);
   const [block,setBlock]=useState(null);
   const [sel, setSel] = useState(null);
   const [adding, setAdding] = useState(null);
@@ -208,6 +210,32 @@ export default function TimetableManager() {
     return result;
   }, [preview, saved.data, divId, grid, subjects.data]);
 
+  // Keep the issue visible briefly after switching divisions. Draft cells
+  // represent suggested positions and take precedence for unplaced lessons.
+  const isIssueHighlighted = slot => !!issueFocus && issueFocus.divisionId===divId &&
+    issueFocus.subjectIds.includes(slot.subjectId) &&
+    (issueFocus.position
+      ? slot.weekday===issueFocus.position.weekday && slot.period===issueFocus.position.period
+      : (!slots.some(s=>s.tentative && s.subjectId===slot.subjectId) || !!slot.tentative));
+  useEffect(()=>{
+    if (!issueFocus || issueFocus.divisionId!==divId) return;
+    const frame=requestAnimationFrame(()=>{
+      gridRef.current?.querySelector('[data-issue-highlight="true"]')?.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});
+    });
+    const timeout=setTimeout(()=>setIssueFocus(null),5000);
+    return ()=>{ cancelAnimationFrame(frame); clearTimeout(timeout); };
+  },[issueFocus,divId]);
+  const focusIssue = (id,subjectIds) => {
+    setDivId(id); setSel(null); setDetail(null);
+    setIssueFocus({divisionId:id,subjectIds:[...new Set(subjectIds)]});
+  };
+  const focusSlot = slot => {
+    if (!divisions.some(d=>d.id===slot.divisionId)) return;
+    setDivId(slot.divisionId); setSel(null); setDetail(null);
+    setIssueFocus({divisionId:slot.divisionId,subjectIds:[slot.subjectId],
+      position:{weekday:slot.weekday,period:slot.period}});
+  };
+
   const onCell = (weekday, period, slot) => {
     if (sharedPreview) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
     if (draftMode) {
@@ -335,9 +363,14 @@ export default function TimetableManager() {
         </details>}
 
         <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
-          <div className="space-y-2">
+          <div className="space-y-2" ref={gridRef}>
+            {issueFocus && issueFocus.divisionId===divId && <p role="status" className="rounded-md border border-amber-500/50 bg-amber-100 px-3 py-2 text-xs text-amber-950">
+              {slots.some(isIssueHighlighted)
+                ? 'Highlighted lectures show this issue. Draft positions are suggestions only.'
+                : 'No lecture position is available for this issue yet. Check the subject or faculty settings.'}
+            </p>}
             {!grid ? <Skeleton className="h-96" /> : (
-              <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel}
+              <TimetableGrid groupElectives periods={grid.periods} config={grid.config} slots={slots} onCellClick={onCell} selected={sel} isHighlighted={isIssueHighlighted}
                 empty={(d, p) => (sel && (!preview || draftMode) ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><SessionTag slot={s} /><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}
@@ -365,7 +398,7 @@ export default function TimetableManager() {
             <Card>
               <CardHeader><div><CardTitle className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" />Smart assistant</CardTitle><CardDescription>Rule-based review of this class</CardDescription></div></CardHeader>
               <CardContent className="space-y-2">
-                {preview ? <PreviewAssistant preview={preview} divisions={divisions} subjects={subjects.data || []} onDivision={id => { setDivId(id); setSel(null); }} onSubject={(id,subjectId)=>setDetail({divisionId:id,subjectId})} /> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
+                {preview ? <PreviewAssistant preview={preview} divisions={divisions} subjects={subjects.data || []} onDivision={focusIssue} onSubject={(id,subjectId)=>focusIssue(id,[subjectId])} onSlot={focusSlot} /> : sugg.isLoading ? <Skeleton className="h-24" /> : sugg.data?.suggestions.length === 0 ? <p className="flex items-center gap-2 text-sm text-success"><Check className="h-4 w-4" />Looks good — no issues found.</p> : (
                   <ul className="max-h-[420px] space-y-2 overflow-y-auto scroll-thin">
                     {sugg.data?.suggestions.slice(0, 40).map((s) => { const I = ICON[s.severity]; return (
                       <li key={s.id} className="rounded-lg border p-2.5 text-xs">

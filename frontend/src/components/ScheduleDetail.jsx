@@ -37,8 +37,8 @@ export function ScheduleDetail({ cls, division, subjectId, slot, preview, readOn
   if (readOnly) return <Dialog open onClose={onClose} title={slot?.subjectName || 'Subject details'}
     description={cls.deptCode+' · Semester '+cls.semester+' · Division '+division.name}
     footer={<Button variant="outline" onClick={onClose}>Close</Button>}>
-    <p className="text-sm">{WEEKDAYS[slot.weekday]} · P{slot.period} · {slot.professorName || 'Faculty pending'}</p>
-    <p className="text-sm text-muted-foreground">{slot.roomName || 'Room not assigned'}</p>
+    <p className="text-sm">{slot ? `${WEEKDAYS[slot.weekday]} · P${slot.period} · ${slot.professorName || 'Faculty pending'}` : 'No scheduled slot for this subject yet.'}</p>
+    <p className="text-sm text-muted-foreground">{slot?.roomName || 'Room not assigned'}</p>
   </Dialog>;
   return <Dialog open onClose={onClose} title={subject?.name || slot?.subjectName || 'Subject details'}
     description={cls.deptCode+' · Semester '+cls.semester+' · Division '+division.name}

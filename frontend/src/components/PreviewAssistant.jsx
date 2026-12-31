@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, AlertTriangle } from 'lucide-react';
+import { WEEKDAYS } from '@/lib/utils';
 
 function issueType(item) {
   const reason = (item.reason || '').toLowerCase();
@@ -11,7 +12,7 @@ function issueType(item) {
   return item.type === 'lab' ? 'Practical not placed' : 'No free slot';
 }
 
-export function PreviewAssistant({ preview, divisions, subjects, onDivision, onSubject }) {
+export function PreviewAssistant({ preview, divisions, subjects, onDivision, onSubject, onSlot }) {
   const [expanded,setExpanded]=useState(null);
   const groups = new Map();
   for (const item of preview.unplaced || []) {
@@ -41,7 +42,10 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision, onS
     {[...groups.values()].map(g => <div key={g.type} className="rounded-md border p-2">
       <p className="font-medium">{g.type}</p>
       <div className="mt-1 flex flex-wrap gap-1">{[...g.divisions].map(([id, periods]) =>
-        <button key={id} className="rounded bg-muted px-1.5 py-0.5 text-primary hover:underline" onClick={()=>{setExpanded(expanded===g.type+'|'+id?null:g.type+'|'+id);onDivision(id);}}>
+        <button key={id} className="rounded bg-muted px-1.5 py-0.5 text-primary hover:underline" onClick={()=>{
+          setExpanded(expanded===g.type+'|'+id?null:g.type+'|'+id);
+          onDivision(id,(preview.unplaced||[]).filter(x=>x.divisionId===id && issueType(x)===g.type).map(x=>x.subjectId));
+        }}>
           {divisions.find(d => d.id === id)?.name || id} · {periods}
         </button>)}</div>
       {[...g.divisions.keys()].filter(id=>expanded===g.type+'|'+id).map(id=><div key={id} className="mt-2 space-y-1">
@@ -60,7 +64,14 @@ export function PreviewAssistant({ preview, divisions, subjects, onDivision, onS
             </button>))}</div>
       </details>
     </div>)}
-    {conflicts.map(([kind, items]) => <p key={kind} className="text-destructive">{labels[kind] || kind}: {items.length}</p>)}
+    {conflicts.map(([kind, items]) => <details key={kind} className="rounded-md border p-2 text-destructive">
+      <summary className="cursor-pointer">{labels[kind] || kind}: {items.length}</summary>
+      {items.flatMap((item,i)=>(item.first ? [item.first,item.second] : [item]).filter(Boolean).map((s,j)=>
+        <button key={i+'|'+j} className="mt-1 block text-left text-primary hover:underline"
+          onClick={()=>onSlot?.(s)}>
+          {divisions.find(d=>d.id===s.divisionId)?.name || s.divisionName || s.divisionId} · {s.subjectName || subjects.find(x=>x.id===s.subjectId)?.name || s.subjectId} · {WEEKDAYS[s.weekday] || 'Day '+s.weekday} P{s.period}
+        </button>))}
+    </details>)}
     {!!violations && <p className="text-destructive">Fixed classroom violations: {violations}</p>}
     {!!warnings && <p className="text-warning">Faculty workload warnings: {warnings}</p>}
     {!!capacity && <p className="text-warning">Lab capacity warnings: {capacity}</p>}

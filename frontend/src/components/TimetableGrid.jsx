@@ -21,7 +21,7 @@ export function SessionTag({ slot }) {
  * Weekly grid. `slots` need { weekday, period }. `cell(slot, weekday, period)` renders a filled cell;
  * `empty(weekday, period)` renders an empty one (return null for a plain blank).
  */
-export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, groupElectives = false, today = new Date().getDay(), className }) {
+export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick, selected, isHighlighted, groupElectives = false, today = new Date().getDay(), className }) {
   const days = [...config.workingDays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first
   const at = new Map();
   for (const s of slots) {
@@ -70,14 +70,16 @@ export function TimetableGrid({ periods, config, slots, cell, empty, onCellClick
                             return groups.map(({group,items},index)=>group==null ? (
                               <div key={items[0].id ?? items[0].draftIndex ?? index}
                                 onClick={onCellClick ? ()=>onCellClick(d,p.period,items[0]) : undefined} role={onCellClick ? 'button' : undefined}
-                                className={cn('w-full overflow-hidden rounded-md border p-1.5 text-xs',onCellClick && 'cursor-pointer')}
+                                data-issue-highlight={isHighlighted?.(items[0]) || undefined}
+                                className={cn('w-full overflow-hidden rounded-md border p-1.5 text-xs',onCellClick && 'cursor-pointer',isHighlighted?.(items[0]) && 'ring-2 ring-amber-500 ring-offset-1 bg-amber-100')}
                                 style={subjectStyle(items[0].subjectId,items[0].preview)}>{cell(items[0],d,p.period)}</div>
                             ) : <div key={'group-'+group} className="rounded-md border border-primary/40 bg-primary/5 p-1.5 text-xs">
                               <p className="mb-1 text-[10px] font-semibold text-primary">{items[0].groupName || 'Elective'} · Choose 1</p>
                               {items.map((entry,i)=><div key={entry.subjectId+'|'+i}>
                                 {i>0 && <p className="my-0.5 text-[10px] font-medium text-muted-foreground">OR</p>}
                                 <div role={onCellClick ? 'button' : undefined} onClick={onCellClick ? ()=>onCellClick(d,p.period,entry) : undefined}
-                                  className={cn('rounded px-1 py-0.5',onCellClick && 'cursor-pointer hover:bg-primary/10')}>{cell(entry,d,p.period)}</div>
+                                  data-issue-highlight={isHighlighted?.(entry) || undefined}
+                                  className={cn('rounded px-1 py-0.5',onCellClick && 'cursor-pointer hover:bg-primary/10',isHighlighted?.(entry) && 'ring-2 ring-amber-500 bg-amber-100')}>{cell(entry,d,p.period)}</div>
                               </div>)}
                             </div>);
                           })() : <div onClick={onCellClick ? () => onCellClick(d, p.period, undefined) : undefined}
