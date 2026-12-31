@@ -351,11 +351,11 @@ r.get(
   validate({ query: z.object({ deptId: z.coerce.number().int().positive().optional(), semester: z.coerce.number().int().min(1).max(12).optional() }) }),
   asyncHandler(async (req, res) => {
     const { rows } = await query(
-      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.lecture_hours, s.lab_hours, s.lab_type, s.practical_batch_count, s.kind, s.timetable_exempt, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
+      `SELECT s.id, s.code, s.name, s.semester, s.credits, s.weekly_periods, s.lecture_hours, s.lab_hours, s.lab_type, s.practical_batch_count, s.kind, s.group_id, eg.name AS group_name, s.timetable_exempt, s.syllabus_url, s.l_hours, s.t_hours, s.p_hours, s.dept_id, d.code AS dept_code, s.professor_id, u.full_name AS professor_name,
               COALESCE((SELECT json_agg(json_build_object('divisionId', t.division_id, 'division', dv.name, 'professorId', t.professor_id, 'professorName', tu.full_name, 'overridden', a.professor_id IS NOT NULL) ORDER BY dv.name)
                           FROM subject_teachers t JOIN divisions dv ON dv.id=t.division_id JOIN users tu ON tu.id=t.professor_id
                           LEFT JOIN subject_division_professors a ON a.subject_id=t.subject_id AND a.division_id=t.division_id WHERE t.subject_id=s.id), '[]') AS teachers
-         FROM subjects s JOIN departments d ON d.id=s.dept_id LEFT JOIN users u ON u.id=s.professor_id
+         FROM subjects s JOIN departments d ON d.id=s.dept_id LEFT JOIN users u ON u.id=s.professor_id LEFT JOIN elective_groups eg ON eg.id=s.group_id
         WHERE s.archived_at IS NULL AND ($1::int IS NULL OR s.dept_id=$1) AND ($2::int IS NULL OR s.semester=$2)
         ORDER BY d.code, s.semester, s.code`,
       [req.query.deptId ?? null, req.query.semester ?? null],
@@ -363,6 +363,9 @@ r.get(
     res.json(rows);
   }),
 );
+r.get('/elective-groups', validate({ query: z.object({ deptId: z.coerce.number().int().positive(), semester: z.coerce.number().int().min(1).max(12) }) }), asyncHandler(async (req, res) => {
+  res.json((await query('SELECT id,name,pick_count FROM elective_groups WHERE dept_id=$1 AND semester=$2 ORDER BY name', [req.query.deptId, req.query.semester])).rows);
+}));
 const subjectBody = strictObj({
   deptId: z.number().int().positive(),
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,12}$/),
@@ -374,6 +377,7 @@ const subjectBody = strictObj({
   labHours: z.number().int().min(0).max(24).multipleOf(2).optional(),
   labType: z.enum(['COMPUTER_LAB','PRACTICAL_LAB','OTHER_LAB']).nullable().optional(),
   kind: z.enum(['core','elective']).optional(),
+  groupId: z.number().int().positive().nullable().optional(),
   practicalBatchCount: z.number().int().min(1).max(3).optional(),
   professorId: z.string().uuid().nullable().optional(),
   syllabusUrl: z.string().trim().max(400).regex(/^https:\/\//, 'Must be an https:// link').nullable().optional(),
@@ -383,18 +387,35 @@ async function assertProfessor(id) {
   const { rowCount } = await query("SELECT 1 FROM users WHERE id=$1 AND role='professor'", [id]);
   if (!rowCount) throw badRequest('professorId is not a professor');
 }
+async function assertSubjectGroup(c, groupId, deptId, semester, kind) {
+  if (groupId == null) return;
+  if (kind !== 'elective') throw badRequest('Only elective subjects can belong to a choice group');
+  if (!(await c.query('SELECT 1 FROM elective_groups WHERE id=$1 AND dept_id=$2 AND semester=$3', [groupId, deptId, semester])).rowCount)
+    throw badRequest('Choose an elective group from this department and semester');
+}
 r.post('/subjects', validate({ body: subjectBody }), asyncHandler(async (req, res) => {
   const b = req.body;
   await assertProfessor(b.professorId);
-  const { rows } = await query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url,lecture_hours,lab_hours,lab_type,kind,practical_batch_count) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.lectureHours ?? b.weeklyPeriods, b.syllabusUrl ?? null, b.lectureHours ?? b.weeklyPeriods, b.labHours ?? 0, b.labType ?? null, b.kind ?? 'core', b.practicalBatchCount ?? (b.kind === 'elective' ? 1 : 3)]);
+  const { rows } = await withTransaction(async c => {
+    await assertSubjectGroup(c, b.groupId, b.deptId, b.semester, b.kind ?? 'core');
+    return c.query('INSERT INTO subjects (dept_id,code,name,semester,credits,professor_id,weekly_periods,syllabus_url,lecture_hours,lab_hours,lab_type,kind,practical_batch_count,group_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *', [b.deptId, b.code, b.name, b.semester, b.credits, b.professorId ?? null, b.lectureHours ?? b.weeklyPeriods, b.syllabusUrl ?? null, b.lectureHours ?? b.weeklyPeriods, b.labHours ?? 0, b.labType ?? null, b.kind ?? 'core', b.practicalBatchCount ?? (b.kind === 'elective' ? 1 : 3), b.groupId ?? null]);
+  });
   res.status(201).json(rows[0]);
 }));
 r.put('/subjects/:id', validate({ params: idParam, body: subjectBody }), asyncHandler(async (req, res) => {
   const b = req.body;
   await assertProfessor(b.professorId);
   const rows = await withTransaction(async (c) => {
-    const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours, timetable_exempt FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+    const prev = await c.query('SELECT professor_id, lecture_hours, lab_hours, timetable_exempt, group_id, kind FROM subjects WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!prev.rows[0]) throw notFound();
+    const groupId = (b.kind ?? prev.rows[0].kind) === 'core' ? null : b.groupId === undefined ? prev.rows[0].group_id : b.groupId;
+    await assertSubjectGroup(c, groupId, b.deptId, b.semester, b.kind ?? prev.rows[0].kind);
+    if (groupId !== prev.rows[0].group_id) {
+      const used = await c.query('SELECT 1 FROM registrations WHERE subject_id=$1 UNION ALL SELECT 1 FROM timetable_slots WHERE subject_id=$1 LIMIT 1', [req.params.id]);
+      if (used.rowCount) throw conflict('This subject has student choices or scheduled sessions. Resolve them before changing its elective group.', 'GROUP_IN_USE');
+      await c.query('UPDATE subjects SET group_id=$2 WHERE id=$1', [req.params.id, groupId]);
+    }
     const lectureHours = b.lectureHours ?? b.weeklyPeriods ?? prev.rows[0].lecture_hours;
     const labHours = b.labHours ?? prev.rows[0].lab_hours;
     if (prev.rows[0].timetable_exempt && (lectureHours || labHours || b.professorId))
