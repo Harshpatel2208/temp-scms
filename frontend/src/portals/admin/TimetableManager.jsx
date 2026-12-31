@@ -20,6 +20,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useSearchParams } from 'react-router-dom';
 import { cn, WEEKDAYS } from '@/lib/utils';
 import { moveDraftSession } from '@/lib/timetableDraft';
+import { PublishedBlockEditor } from '@/components/PublishedBlockEditor';
+import { PreviewQuotas } from '@/components/PreviewQuotas';
 
 const ICON = { high: AlertTriangle, medium: Lightbulb, info: Info };
 const TONE = { high: 'text-destructive', medium: 'text-warning', info: 'text-primary' };
@@ -41,6 +43,7 @@ export default function TimetableManager() {
   const [draftDirty, setDraftDirty] = useState(false);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
+  const [block,setBlock]=useState(null);
   const [sel, setSel] = useState(null);
   const [adding, setAdding] = useState(null);
   const [addForm, setAddForm] = useState({ subjectId: '', roomId: '' });
@@ -180,8 +183,9 @@ export default function TimetableManager() {
       if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [{ index: sel.draftIndex, weekday, period }], positions:positions() });
       return;
     }
-    if (!sel) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); else setAdding({ weekday, period }); return; }
+    if (!sel) { if (slot?.id) setBlock(slot); else if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); else setAdding({ weekday, period }); return; }
     if (slot && slot.id === sel.id) return setSel(null);
+    if (slot?.id) return setBlock(slot);
     if (slot) return setDetail({divisionId:divId,subjectId:slot.subjectId,slot});
     move.mutate({ id: sel.id, weekday, period });
   };
@@ -278,6 +282,9 @@ export default function TimetableManager() {
             {draftMode && <p className="w-full text-xs text-muted-foreground">Draft editing · select a session, then an empty cell to move it. Save draft to keep changes. Cross-semester validation is required before publishing.</p>}
           </CardContent></Card>
         )}
+        {preview && <Card className="mb-3"><CardContent className="pt-3">
+          <PreviewQuotas subjects={subjects.data || []} slots={preview.slots} divisionId={divId} />
+        </CardContent></Card>}
 
         <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
           <div className="space-y-2">
@@ -324,6 +331,10 @@ export default function TimetableManager() {
         </div>
       </>)}
 
+      {block && cls && grid && divisions.find(d=>d.id===block.divisionId) && <PublishedBlockEditor key={block.id}
+        cls={cls} division={divisions.find(d=>d.id===block.divisionId)} slot={block} subjects={subjects.data || []}
+        rooms={rooms.data || []} periods={grid.periods} config={grid.config} slots={grid.slots}
+        onClose={()=>setBlock(null)} onSaved={()=>{setSel(null);refresh();}} />}
       {detail && cls && divisions.find(d=>d.id===detail.divisionId) && <ScheduleDetail
         key={detail.divisionId+'|'+detail.subjectId+'|'+(detail.slot?.draftIndex ?? detail.slot?.id ?? '')}
         cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview} readOnly={!!sharedPreview || draftMode}

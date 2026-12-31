@@ -38,12 +38,17 @@ async function validate(c, block, rows, config) {
     if (!validKeys.has(block.batchKey)) throw badRequest('Choose a configured practical batch for this subject and division');
     batchId=batches.find(b=>(subject.kind==='elective' ? `E${subject.id}-${b.batch_number}` : `${subject.semester}${subject.division_name}${b.batch_number}`)===block.batchKey)?.id ?? null;
   }
-  const teacher = await c.query(`SELECT 1 FROM users u WHERE u.id=$1 AND u.role='professor' AND
-    ($1::uuid=$2::uuid OR EXISTS (SELECT 1 FROM subject_division_professors WHERE subject_id=$3 AND division_id=$4 AND professor_id=$1))`,
-    [block.professorId, subject.professor_id, block.subjectId, block.divisionId]);
+  const teacher = await c.query(`SELECT 1 FROM users u JOIN professor_profiles p ON p.user_id=u.id
+    WHERE u.id=$1 AND u.role='professor' AND u.status='active' AND p.dept_id=$5 AND
+    (u.id=COALESCE((SELECT professor_id FROM subject_division_professors WHERE subject_id=$3 AND division_id=$4),$2::uuid)
+      OR ($6='theory' AND EXISTS (SELECT 1 FROM subject_theory_allocations WHERE subject_id=$3 AND division_id=$4 AND professor_id=u.id)))`,
+    [block.professorId, subject.professor_id, block.subjectId, block.divisionId,subject.dept_id,block.sessionType]);
   if (!teacher.rowCount) throw badRequest('Choose a professor who teaches this subject');
   const room = (await c.query('SELECT * FROM rooms WHERE id=$1', [block.roomId])).rows[0];
+  if (block.roomId && !room) throw badRequest('Room not found');
   if (room && !room.is_available) throw badRequest('This room is unavailable');
+  if (room && (block.sessionType==='lab') === (room.room_type==='CLASSROOM'))
+    throw badRequest('Choose a room of the appropriate type.');
   if (block.roomId && rows.some(s=>s.roomId===block.roomId && s.weekday===block.weekday && s.period>=block.period && s.period<block.period+(block.sessionType==='lab'?2:1))) throw conflict('This room is already booked', 'ROOM_BUSY');
   if (block.sessionType === 'lab' && room) {
     const mappings = (await c.query('SELECT subject_id FROM lab_subjects WHERE room_id=$1', [room.id])).rows;
@@ -103,6 +108,7 @@ async function insertBlock(c, block, original, userId) {
 export async function editBlock(c, id, changes, userId) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { slot, group, rows } = await snapshot(c, id);
+  if (group.some(s=>s.locked)) throw conflict('Unlock this session before editing it.');
   const first = [...group].sort((a,b)=>a.period-b.period)[0];
   const block = { ...first, ...changes };
   const rest = rows.filter(s => !group.some(g => g.id === s.id));
@@ -128,6 +134,7 @@ export async function movePractical(c, id, changes, userId) {
 export async function swapBlocks(c, firstId, secondId, userId, acknowledge = false) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const a = await snapshot(c, firstId), b = await snapshot(c, secondId);
+  if ([...a.group,...b.group].some(s=>s.locked)) throw conflict('Unlock both sessions before swapping them.');
   if (a.group.some(s => b.group.some(t => t.id === s.id))) throw badRequest('Choose two different blocks');
   if (a.slot.divisionId !== b.slot.divisionId) throw badRequest('Choose blocks in the same division');
   const ids = [...a.group, ...b.group].map(s => s.id);
@@ -150,6 +157,7 @@ export async function swapBlocks(c, firstId, secondId, userId, acknowledge = fal
 export async function updateBlockState(c, id, locked) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const { group } = await snapshot(c, id);
+  if (locked===null && group.some(s=>s.locked)) throw conflict('Unlock this session before removing it.');
   const ids = group.map(s => s.id);
   if (locked === null) await c.query('DELETE FROM timetable_slots WHERE id=ANY($1::bigint[])', [ids]);
   else await c.query('UPDATE timetable_slots SET locked=$2, updated_at=now() WHERE id=ANY($1::bigint[])', [ids, locked]);
@@ -166,9 +174,12 @@ export async function blockOptions(c, id, { weekday, period, sessionType, subjec
     WHERE t.id=ANY($1::bigint[])`, [busy.map(s=>s.id)])).rows : [];
   const teachers = (await c.query(`SELECT u.id, u.full_name AS name, COALESCE(p.weekly_workload_hours,18) AS "limit"
     FROM users u LEFT JOIN professor_profiles p ON p.user_id=u.id
-    WHERE u.role='professor' AND u.status='active' AND (u.id=(SELECT professor_id FROM subjects WHERE id=$1)
-      OR EXISTS (SELECT 1 FROM subject_division_professors a WHERE a.subject_id=$1 AND a.division_id=$2 AND a.professor_id=u.id))
-    ORDER BY u.full_name`, [subjectId, group[0].divisionId])).rows;
+    WHERE u.role='professor' AND u.status='active' AND p.dept_id=(SELECT dept_id FROM subjects WHERE id=$1) AND
+      (u.id=COALESCE((SELECT professor_id FROM subject_division_professors WHERE subject_id=$1 AND division_id=$2),
+                     (SELECT professor_id FROM subjects WHERE id=$1))
+       OR ($3='theory' AND EXISTS (SELECT 1 FROM subject_theory_allocations a
+          WHERE a.subject_id=$1 AND a.division_id=$2 AND a.professor_id=u.id)))
+    ORDER BY u.full_name`, [subjectId, group[0].divisionId,sessionType])).rows;
   const meta = (await c.query(`SELECT d.fixed_classroom_id AS "fixedRoomId", s.kind, s.practical_batch_count AS "batchCount",
     CASE WHEN s.kind='elective' THEN (SELECT count(*)::int FROM registrations WHERE subject_id=s.id AND status='registered')
       ELSE (SELECT count(*)::int FROM student_profiles WHERE division_id=d.id) END AS size
