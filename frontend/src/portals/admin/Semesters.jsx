@@ -31,7 +31,7 @@ export default function Semesters() {
   const del = useMutation({ mutationFn: (id) => api.del(`/admin/semesters/${id}`), onSuccess: () => { toast.success('Semester removed'); setSel(null); inv(); }, onError: fail });
 
   const [grp, setGrp] = useState(null); // new elective group dialog
-  const addGroup = useMutation({ mutationFn: () => api.post(`/admin/semesters/${selected}/groups`, { name: grp.name, pickCount: +grp.pick }), onSuccess: () => { toast.success('Elective group created'); setGrp(null); inv(); }, onError: fail });
+  const addGroup = useMutation({ mutationFn: () => api.post(`/admin/semesters/${selected}/groups`, { ...(grp.auto ? {} : { name: grp.name }), pickCount: +grp.pick }), onSuccess: (g) => { toast.success(`${g.name} created`); setGrp(null); inv(); qc.invalidateQueries({ queryKey: ['tt'] }); }, onError: fail });
   const patchGroup = useMutation({ mutationFn: ({ id, ...b }) => api.patch(`/admin/semesters/${selected}/groups/${id}`, b), onSuccess: inv, onError: fail });
   const delGroup = useMutation({ mutationFn: (id) => api.del(`/admin/semesters/${selected}/groups/${id}`), onSuccess: () => { toast.success('Group removed — its subjects are compulsory again'); inv(); }, onError: fail });
 
@@ -66,7 +66,7 @@ export default function Semesters() {
             <div className="space-y-4">
               <Card>
                 <CardHeader><div><CardTitle>{d.deptCode} · Semester {d.semester}</CardTitle><CardDescription>{d.students} student{d.students === 1 ? '' : 's'} currently in this semester.</CardDescription></div>
-                  <div className="flex gap-2"><Button size="sm" onClick={() => openLink('')}><Link2 className="h-3.5 w-3.5" />Link subject</Button><Button size="sm" variant="outline" onClick={() => { setPart('choice'); setGrp({ name: '', pick: 1 }); }}><ListChecks className="h-3.5 w-3.5" />New choice group</Button>
+                  <div className="flex gap-2"><Button size="sm" onClick={() => openLink('')}><Link2 className="h-3.5 w-3.5" />Link subject</Button><Button size="sm" variant="outline" onClick={() => { setPart('choice'); setGrp({ name: '', pick: 1, auto: true }); }}><ListChecks className="h-3.5 w-3.5" />New choice group</Button>
                     <Button size="sm" variant="ghost" aria-label="Remove semester" onClick={() => confirm(`Remove semester ${d.semester}? Only possible when it has no subjects or students.`) && del.mutate(d.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></CardHeader>
               </Card>
               <Tabs value={part} onChange={setPart} items={[{ value: 'core', label: 'Compulsory subjects', icon: Layers, count: d.core.length }, { value: 'choice', label: 'Choice groups', icon: ListChecks, count: d.groups.length }]} />
@@ -109,8 +109,9 @@ export default function Semesters() {
         <div className="grid grid-cols-2 gap-4"><Field label="From semester"><Input type="number" min={1} max={12} value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field><Field label="To semester"><Input type="number" min={1} max={12} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field></div>
       </Dialog>
 
-      <Dialog open={!!grp} onClose={() => setGrp(null)} title={grp?.id ? 'Edit choice group' : 'New choice group'} description="A set of subjects out of which each student chooses some — e.g. “Elective 2: choose 2 of these 6”." footer={<Button loading={addGroup.isPending || patchGroup.isPending} disabled={!grp || grp.name.trim().length < 2} onClick={() => (grp.id ? patchGroup.mutate({ id: grp.id, name: grp.name, pickCount: +grp.pick }, { onSuccess: () => { toast.success('Choice group updated'); setGrp(null); } }) : addGroup.mutate())}>{grp?.id ? 'Save' : 'Create'}</Button>}>
-        {grp && <div className="grid gap-4 sm:grid-cols-2"><Field label="Name" className="sm:col-span-2"><Input value={grp.name} onChange={(e) => setGrp({ ...grp, name: e.target.value })} placeholder="Professional Elective I" /></Field>
+      <Dialog open={!!grp} onClose={() => setGrp(null)} title={grp?.id ? 'Edit choice group' : 'New choice group'} description="Each group contains the subjects students can choose between." footer={<Button loading={addGroup.isPending || patchGroup.isPending} disabled={!grp || (!grp.auto && grp.name.trim().length < 2) || !Number.isInteger(+grp.pick) || +grp.pick < 1 || +grp.pick > 6} onClick={() => (grp.id ? patchGroup.mutate({ id: grp.id, name: grp.name, pickCount: +grp.pick }, { onSuccess: () => { toast.success('Choice group updated'); setGrp(null); } }) : addGroup.mutate())}>{grp?.id ? 'Save' : 'Create'}</Button>}>
+        {grp && <div className="grid gap-4 sm:grid-cols-2">{!grp.id && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={grp.auto} onChange={e => setGrp({ ...grp, auto: e.target.checked })} />Number electives automatically</label>}
+          {grp.auto ? <p className="text-sm text-muted-foreground sm:col-span-2">The new group follows existing groups in this semester. Later numbered electives are renumbered automatically.</p> : <Field label="Name" className="sm:col-span-2"><Input value={grp.name} onChange={(e) => setGrp({ ...grp, name: e.target.value })} placeholder="Professional Elective I" /></Field>}
           <Field label="Each student chooses" hint="how many subjects from this group (1 = a single choice, 2 = two subjects …)"><Input type="number" min={1} max={6} value={grp.pick} onChange={(e) => setGrp({ ...grp, pick: e.target.value })} /></Field></div>}
       </Dialog>
 

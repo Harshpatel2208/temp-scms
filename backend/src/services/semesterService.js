@@ -2,6 +2,7 @@
 //   admin   : create semesters, link subjects (core or into an elective group), manage groups
 //   student : choose `pick_count` subjects from each open elective group of their own semester
 import { badRequest, conflict, notFound } from '../utils.js';
+import { randomUUID } from 'node:crypto';
 
 const LOCK_TT = "SELECT pg_advisory_xact_lock(hashtext('timetable'))";
 
@@ -63,7 +64,21 @@ async function groupOf(c, planId, groupId) {
 export async function createGroup(c, planId, { name, pickCount }) {
   const p = (await c.query('SELECT * FROM semester_plans WHERE id=$1', [planId])).rows[0];
   if (!p) throw notFound('Semester not found');
+  // Serialize numbering for this department, including simultaneous requests.
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('elective-numbering'), $1::int)", [p.dept_id]);
   try {
+    if (!name) {
+      const existing = (await c.query('SELECT * FROM elective_groups WHERE dept_id=$1 ORDER BY semester,id FOR UPDATE', [p.dept_id])).rows;
+      const numbered = existing.filter(g => /^Elective\s+\d+$/i.test(g.name));
+      const inserted = (await c.query('INSERT INTO elective_groups(dept_id,semester,name,pick_count) VALUES($1,$2,$3,$4) RETURNING *',
+        [p.dept_id,p.semester,`Pending ${randomUUID()}`,pickCount ?? 1])).rows[0];
+      // Append within the selected semester, then number all standard groups in semester order.
+      const order = [...numbered, inserted].sort((a,b) => a.semester-b.semester ||
+        (a.id===inserted.id ? Infinity : Number(a.name.match(/\d+$/)[0])) - (b.id===inserted.id ? Infinity : Number(b.name.match(/\d+$/)[0])) || a.id-b.id);
+      for (const g of order) await c.query('UPDATE elective_groups SET name=$2 WHERE id=$1', [g.id,`Pending ${randomUUID()}`]);
+      for (const [i,g] of order.entries()) await c.query('UPDATE elective_groups SET name=$2 WHERE id=$1', [g.id,`Elective ${i+1}`]);
+      return (await c.query('SELECT * FROM elective_groups WHERE id=$1', [inserted.id])).rows[0];
+    }
     return (await c.query('INSERT INTO elective_groups (dept_id, semester, name, pick_count) VALUES ($1,$2,$3,$4) RETURNING *', [p.dept_id, p.semester, name, pickCount])).rows[0];
   } catch (e) { if (e.code === '23505') throw conflict('This semester already has an elective group with that name', 'DUPLICATE'); throw e; }
 }
@@ -111,6 +126,10 @@ export async function linkSubject(c, planId, { subjectId, groupId = null, maxSea
   if (s.dept_id !== p.dept_id) throw badRequest('That subject belongs to another department');
   if (groupId) await groupOf(c, planId, groupId);
   const moving = s.semester !== p.semester;
+  if ((s.group_id ?? null) !== (groupId ?? null)) {
+    const used = await c.query('SELECT 1 FROM registrations WHERE subject_id=$1 UNION ALL SELECT 1 FROM timetable_slots WHERE subject_id=$1 LIMIT 1', [subjectId]);
+    if (used.rowCount) throw conflict('This subject has student choices or scheduled sessions. Resolve them before changing its elective group.', 'GROUP_IN_USE');
+  }
   if (moving) {
     const used = (await c.query(
       `SELECT (SELECT count(*) FROM marks m JOIN exams e ON e.id=m.exam_id WHERE e.subject_id=$1) AS marks, (SELECT count(*) FROM attendance_sessions WHERE subject_id=$1) AS att`, [subjectId])).rows[0];
@@ -120,7 +139,7 @@ export async function linkSubject(c, planId, { subjectId, groupId = null, maxSea
   }
   if (moving || (s.kind === 'elective') !== !!groupId) await c.query('DELETE FROM registrations WHERE subject_id=$1', [subjectId]); // choices belonged to the old arrangement
   const kind = groupId ? 'elective' : 'core';
-  const out = (await c.query('UPDATE subjects SET semester=$2, kind=$3, group_id=$4, max_seats=$5, weekly_periods = CASE WHEN $3=\'elective\' THEN 0 ELSE weekly_periods END WHERE id=$1 RETURNING id, code, semester, kind, group_id, max_seats',
+  const out = (await c.query('UPDATE subjects SET semester=$2, kind=$3, group_id=$4, max_seats=$5 WHERE id=$1 RETURNING id, code, semester, kind, group_id, max_seats',
     [subjectId, p.semester, kind, groupId, groupId ? maxSeats : null])).rows[0];
   return { ...out, moved: moving };
 }

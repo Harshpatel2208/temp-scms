@@ -25,7 +25,7 @@ r.delete('/:id', validate({ params: idParam }), asyncHandler(async (req, res) =>
 r.get('/:id', validate({ params: idParam }), asyncHandler(async (req, res) => res.json(await sem.detail({ query }, req.params.id))));
 
 // elective groups ("choose 1 of these 3")
-const groupBody = strictObj({ name: z.string().trim().min(2).max(80), pickCount: z.number().int().min(1).max(6).default(1) });
+const groupBody = strictObj({ name: z.string().trim().min(2).max(80).optional(), pickCount: z.number().int().min(1).max(6).default(1) });
 r.post('/:id/groups', validate({ params: idParam, body: groupBody }), asyncHandler(async (req, res) => {
   const g = await withTransaction((c) => sem.createGroup(c, req.params.id, req.body));
   await audit(req.user.id, 'semester.group.create', 'elective_groups', g.id, req.body);
