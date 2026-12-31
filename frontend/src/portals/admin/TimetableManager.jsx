@@ -62,6 +62,7 @@ export default function TimetableManager() {
   const departments = [...new Map((classes.data || []).map(c => [c.deptId, c])).values()];
   const changeClass = (department, semester, mode = semesterMode) => {
     if (sharedPreview && mode === semesterMode && department === cls?.deptId) {
+      if (clsKey !== `${department}-${semester}`) setDraftMode(false);
       setClsKey(`${department}-${semester}`);
       return;
     }
@@ -115,6 +116,18 @@ export default function TimetableManager() {
   const rooms = useQuery({ queryKey: ['tt', 'rooms'], queryFn: () => api.get('/timetable/rooms') });
   const storedDraft = useQuery({ queryKey: ['tt', 'draft', clsKey],
     queryFn: () => api.get('/timetable/draft', { deptId:cls.deptId, semester:cls.semester }), enabled: !!cls });
+  const restoredDraftClass = useRef(null);
+  useEffect(() => { restoredDraftClass.current = null; }, [clsKey]);
+  useEffect(() => {
+    if (restoredDraftClass.current === clsKey || hydratedKey !== previewKey || !storedDraft.isSuccess || storedDraft.isFetching) return;
+    restoredDraftClass.current = clsKey;
+    if (!storedDraft.data || (draftMode && draftDirty)) return;
+    setDraftMode(true);
+    setDraftDirty(false);
+    setDraftRevision(storedDraft.data.revision);
+    setPreview(storedDraft.data.payload);
+    setNeedsReview(false);
+  }, [clsKey, hydratedKey, previewKey, storedDraft.isSuccess, storedDraft.isFetching, storedDraft.data, draftMode, draftDirty]);
   const sugg = useQuery({ queryKey: ['tt', 'sugg', clsKey, saved.dataUpdatedAt], queryFn: () => api.get('/timetable/suggestions', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls && !preview });
   const alts = useQuery({ queryKey: ['tt', 'alts', sel?.id], queryFn: () => api.get(`/timetable/slots/${sel.id}/alternatives`), enabled: !!sel?.id && !preview });
 
@@ -184,7 +197,7 @@ export default function TimetableManager() {
     }, onError: err,
   });
 
-  const sharedItem = sharedPreview?.previews.find(p => p.deptId === cls?.deptId && p.semester === cls?.semester);
+  const sharedItem = !draftMode && sharedPreview?.previews.find(p => p.deptId === cls?.deptId && p.semester === cls?.semester);
   const publishSelected = sharedItem && !sharedItem.published && (
     <Button size="sm" loading={publishShared.isPending}
       disabled={needsReview || generateSet.isPending || !storedDraft.isSuccess || saveDraft.isPending || publishDraft.isPending || deleteDraft.isPending ||
@@ -291,7 +304,7 @@ export default function TimetableManager() {
 
   const onCell = (weekday, period, slot) => {
     if (slot?.activity) slot=undefined;
-    if (sharedPreview) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
+    if (sharedPreview && !draftMode) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
     if (draftMode) {
       if (slot) { if (!slot.locked && slot.draftIndex != null) setSel(slot); return; }
       if (sel?.draftIndex != null && grid) {
@@ -354,7 +367,7 @@ export default function TimetableManager() {
         <p className="text-xs text-muted-foreground">Select a semester to publish all its divisions. Other semesters stay unchanged.</p>
         <div className="flex flex-wrap gap-2">{sharedPreview.previews.map(p => <Button key={`${p.deptId}-${p.semester}`} size="sm"
           variant={clsKey === `${p.deptId}-${p.semester}` ? 'default' : 'outline'}
-          onClick={() => { setClsKey(`${p.deptId}-${p.semester}`); setTab('schedule'); }}>
+          onClick={() => { if (clsKey !== `${p.deptId}-${p.semester}`) setDraftMode(false); setClsKey(`${p.deptId}-${p.semester}`); setTab('schedule'); }}>
           {p.deptCode} S{p.semester} · {p.published ? 'published' : p.unplaced.length ? `${p.unplaced.length} unplaced` : 'ready'}</Button>)}
           {publishSelected}</div>
         {needsReview && <p className="text-xs text-warning">Settings changed. Generate a fresh preview before publishing.</p>}
@@ -373,7 +386,7 @@ export default function TimetableManager() {
           <div className="flex flex-wrap gap-2">
             {storedDraft.data && <><Button variant="outline" size="sm" disabled={publishShared.isPending} onClick={loadDraft}>Load draft</Button>
               <Button variant="outline" size="sm" loading={validateDraft.isPending} disabled={draftMode && draftDirty} onClick={()=>validateDraft.mutate()}>Validate saved draft</Button>
-              {!sharedPreview && <Button size="sm" disabled={publishDraft.isPending || (draftMode && draftDirty)} onClick={() => {
+              {(!sharedPreview || draftMode) && <Button size="sm" disabled={publishDraft.isPending || (draftMode && draftDirty)} onClick={() => {
                 if (confirm('Validate and publish the saved draft for this department and semester?')) publishDraft.mutate(false);
               }}><Check className="h-3.5 w-3.5" />Publish saved draft</Button>}
               <Button variant="outline" size="sm" disabled={publishShared.isPending} onClick={() => confirm('Discard the saved draft? Published timetables will be kept.') && deleteDraft.mutate()}>Discard saved draft</Button></>}
@@ -391,7 +404,7 @@ export default function TimetableManager() {
               <p className="text-xs text-muted-foreground">Kept in this browser across refreshes. Save draft to keep it on the server.</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · review unplaced periods in Smart assistant' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
-              <Button variant="outline" disabled={publishShared.isPending || saveDraft.isPending || storedDraft.isLoading || (sharedPreview && sharedItem !== preview)} onClick={() => {
+              <Button variant="outline" disabled={publishShared.isPending || saveDraft.isPending || storedDraft.isLoading || (sharedPreview && !draftMode && sharedItem !== preview)} onClick={() => {
                 if (!storedDraft.data || draftMode || confirm('Replace the saved draft for this semester?')) saveDraft.mutate();
               }}>Save draft</Button>
               <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null); setDraftMode(false); setDraftDirty(false);}}><X className="h-4 w-4" />Discard</Button>
