@@ -34,6 +34,7 @@ export default function TimetableManager() {
   const [assignmentView, setAssignmentView] = useState(false);
   const [divId, setDivId] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [sharedPreview, setSharedPreview] = useState(null);
   const [needsReview,setNeedsReview]=useState(false);
   const [detail,setDetail]=useState(null);
   const [sel, setSel] = useState(null);
@@ -53,6 +54,10 @@ export default function TimetableManager() {
   };
   useEffect(() => { if (!clsKey && classes.data?.[0]) setClsKey(`${classes.data[0].deptId}-${classes.data[0].semester}`); }, [classes.data, clsKey]);
   useEffect(() => { setPreview(null); setSel(null); setDivId(cls?.divisions[0]?.id ?? null); }, [clsKey]); // eslint-disable-line
+  useEffect(() => {
+    if (!sharedPreview || !cls) return;
+    setPreview(sharedPreview.previews.find(p => p.deptId === cls.deptId && p.semester === cls.semester) || null);
+  }, [sharedPreview, clsKey]); // eslint-disable-line
 
   const saved = useQuery({ queryKey: ['tt', 'slots', divId], queryFn: () => api.get('/timetable/slots', { divisionId: divId }), enabled: !!divId });
   const subjects = useQuery({ queryKey: ['tt', 'subjects', clsKey], queryFn: () => api.get('/timetable/subjects', { deptId: cls.deptId, semester: cls.semester }), enabled: !!cls });
@@ -62,6 +67,14 @@ export default function TimetableManager() {
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ['tt'] }); };
   const err = (e) => toast.error(e.message, e.code === 'VALIDATION' ? e.details?.map((d) => d.message).join(' · ') : undefined);
+  const generateSet = useMutation({
+    mutationFn: () => api.post('/timetable/generate-semester-set', { mode: semesterMode }),
+    onSuccess: (r) => {
+      if (!r.previews.length) { toast.error('No divisions found for these semesters.'); return; }
+      const selected = r.previews.find(p => p.deptId === cls?.deptId && p.semester === cls?.semester) || r.previews[0];
+      setSharedPreview(r); setClsKey(`${selected.deptId}-${selected.semester}`); setSel(null); setTab('schedule');
+    }, onError: err,
+  });
 
   /** Soft conflicts (professor outside their window) can be overridden after confirmation. */
   const withForce = async (fn) => {
@@ -119,6 +132,7 @@ export default function TimetableManager() {
   }, [preview, saved.data, divId, grid, subjects.data]);
 
   const onCell = (weekday, period, slot) => {
+    if (sharedPreview) { if (slot) setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
     if (preview) {
       if (slot) { if (sel?.draftIndex != null && !slot) return; setDetail({divisionId:divId,subjectId:slot.subjectId,slot}); return; }
       if (sel?.draftIndex != null) gen.mutate({ commit: false, seed: preview.seed, moves: [{ index: sel.draftIndex, weekday, period }], positions:positions() });
@@ -143,6 +157,7 @@ export default function TimetableManager() {
           <Select value={semesterMode} className="w-44" aria-label="Semester mode" onChange={e => {
             const mode = e.target.value;
             setSemesterMode(mode);
+            setSharedPreview(null);
             setPreview(null);
             setSel(null);
             changeClass(cls?.deptId, cls?.semester, mode);
@@ -157,12 +172,21 @@ export default function TimetableManager() {
           <Select className="w-36" aria-label="Semester" value={cls?.semester ?? ''} onChange={e => changeClass(cls?.deptId, Number(e.target.value))}>
             {semesterNumbers.map(n => <option key={n} value={n} disabled={!availableClasses.some(c => c.deptId === cls?.deptId && c.semester === n)}>Semester {n}</option>)}
           </Select>
-          <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit} disabled={!divisions.length}><Wand2 className="h-4 w-4" />Generate {semesterMode === 'separate' ? 'preview' : 'selected semester preview'}</Button>
+          <Button variant="outline" onClick={() => semesterMode === 'separate' ? gen.mutate({ commit: false }) : generateSet.mutate()} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)} disabled={!divisions.length || (semesterMode !== 'separate' && user?.role !== 'admin')}><Wand2 className="h-4 w-4" />Generate preview</Button>
         </>} />
 
       {semesterMode !== 'separate' && <p className="mb-3 text-sm text-muted-foreground">
         {semesterMode === 'odd' ? 'Odd' : 'Even'} semesters · {semesterNumbers.join(', ')} · {departments.length} departments
       </p>}
+      {sharedPreview && <Card className="mb-4"><CardContent className="space-y-3 pt-4">
+        <div className="flex items-center justify-between gap-2"><p className="font-medium">Shared preview · {sharedPreview.mode} semesters</p>
+          <Button variant="outline" size="sm" onClick={() => { setSharedPreview(null); setPreview(null); }}>Discard all</Button></div>
+        <p className="text-xs text-muted-foreground">Faculty and room reservations are shared across these classes. This preview is read-only and has not been published.</p>
+        <div className="flex flex-wrap gap-2">{sharedPreview.previews.map(p => <Button key={`${p.deptId}-${p.semester}`} size="sm"
+          variant={clsKey === `${p.deptId}-${p.semester}` ? 'default' : 'outline'}
+          onClick={() => { setClsKey(`${p.deptId}-${p.semester}`); setTab('schedule'); }}>
+          {p.deptCode} S{p.semester} · {p.unplaced.length ? `${p.unplaced.length} unplaced` : 'ready'}</Button>)}</div>
+      </CardContent></Card>}
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'schedule', label: 'Timetable', icon: Wand2 }, { value: 'teachers', label: 'Who teaches what', icon: Users }]} />
       {tab === 'teachers' ? (user?.role === 'admin' ? <div className="space-y-3">
         <Button variant="outline" onClick={() => setAssignmentView(v => !v)}>{assignmentView ? 'Show faculty directory' : 'Edit division assignments'}</Button>
@@ -179,9 +203,9 @@ export default function TimetableManager() {
             <div><p className="flex items-center gap-2 font-medium"><Shuffle className="h-4 w-4" />Preview — not saved yet</p>
               <p className="text-xs text-muted-foreground">{preview.placed} scheduled across all divisions{preview.unplaced.length ? ' · remaining subjects shown as drafts' : ' · everything fits'} · locked slots are kept</p></div>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => {setPreview(null);}}><X className="h-4 w-4" />Discard</Button>
-              <Button variant="outline" onClick={() => gen.mutate({ commit: false })} loading={gen.isPending && !gen.variables?.commit}>Try another layout</Button>
-              <Button disabled={needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
+              <Button variant="outline" onClick={() => {setPreview(null); setSharedPreview(null);}}><X className="h-4 w-4" />Discard</Button>
+              <Button variant="outline" onClick={() => sharedPreview ? generateSet.mutate() : gen.mutate({ commit: false })} loading={generateSet.isPending || (gen.isPending && !gen.variables?.commit)}>Try another layout</Button>
+              <Button disabled={!!sharedPreview || needsReview || gen.isPending || !preview.report?.canApply || !!preview.unplaced.length} onClick={() => {
                 const warn = !!preview.workloadWarnings?.length || preview.report?.laboratoryCapacity?.valid === false;
                 if (!warn || confirm('Publish with workload or capacity warnings?')) gen.mutate({ commit: true, seed: preview.seed, positions:positions(), acknowledge: warn });
               }} loading={gen.isPending && gen.variables?.commit}><Check className="h-4 w-4" />Apply & publish</Button>
@@ -204,7 +228,7 @@ export default function TimetableManager() {
                 empty={(d, p) => (sel && !preview ? <span className="flex h-full items-center justify-center text-[10px] text-muted-foreground">move here</span> : !preview ? <Plus className="m-auto mt-5 h-3.5 w-3.5 text-muted-foreground/30" /> : null)}
                 cell={(s) => (<><div className="flex items-start justify-between gap-1"><p className="truncate font-semibold leading-tight">{s.subjectName}</p>{s.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}</div><p className="truncate text-[11px] text-muted-foreground">{s.professorName}</p></>)} />
             )}
-            <p className="text-xs text-muted-foreground">{preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
+            <p className="text-xs text-muted-foreground">{sharedPreview ? 'Shared preview · select a lecture to inspect it.' : preview ? 'Select a preview lecture, then an empty cell to move it. Practical pairs move together. Apply & publish saves the edited preview.' : sel ? 'Click an empty cell to move the selected lecture there, or another lecture to select it.' : 'Click a lecture to select / move / lock it, or an empty cell to add one.'}</p>
           </div>
 
           <div className="space-y-4">
@@ -244,10 +268,10 @@ export default function TimetableManager() {
 
       {detail && cls && divisions.find(d=>d.id===detail.divisionId) && <ScheduleDetail
         key={detail.divisionId+'|'+detail.subjectId+'|'+(detail.slot?.draftIndex ?? detail.slot?.id ?? '')}
-        cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview}
+        cls={cls} division={divisions.find(d=>d.id===detail.divisionId)} subjectId={detail.subjectId} slot={detail.slot} preview={!!preview} readOnly={!!sharedPreview}
         onClose={()=>setDetail(null)} onChanged={revalidatePreview}
-        onMove={()=>{setSel(detail.slot);setDetail(null);}}
-        onDraftRoom={(index,roomId)=>gen.mutateAsync({commit:false,seed:preview.seed,
+        onMove={()=>{if (!sharedPreview) setSel(detail.slot);setDetail(null);}}
+        onDraftRoom={sharedPreview ? undefined : (index,roomId)=>gen.mutateAsync({commit:false,seed:preview.seed,
           positions:positions(),roomChoices:[{index,roomId}]})} />}
       <Dialog open={!!adding} onClose={() => setAdding(null)} title="Add a lecture" description={adding && `${WEEKDAYS[adding.weekday]} · period ${adding.period}`}
         footer={<><Button variant="outline" onClick={() => setAdding(null)}>Cancel</Button><Button disabled={!addForm.subjectId} loading={place.isPending} onClick={() => place.mutate({ divisionId: divId, weekday: adding.weekday, period: adding.period, subjectId: +addForm.subjectId })}>Add</Button></>}>

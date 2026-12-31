@@ -7,7 +7,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { WEEKDAYS } from '@/lib/utils';
 
-export function ScheduleDetail({ cls, division, subjectId, slot, preview, onClose, onDraftRoom, onChanged, onMove }) {
+export function ScheduleDetail({ cls, division, subjectId, slot, preview, readOnly = false, onClose, onDraftRoom, onChanged, onMove }) {
   const toast=useToast(), qc=useQueryClient();
   const assignments=useQuery({queryKey:['tt','assignments',cls.deptId,cls.semester],
     queryFn:()=>api.get('/timetable/assignments',{deptId:cls.deptId,semester:cls.semester})});
@@ -34,6 +34,12 @@ export function ScheduleDetail({ cls, division, subjectId, slot, preview, onClos
   const available=(rooms.data||[]).filter(r=>r.is_available);
   const labs=available.filter(r=>r.room_type!=='CLASSROOM' && (!subject?.labType || r.room_type===subject.labType) &&
     (!r.subjectIds?.length || r.subjectIds.includes(subjectId)));
+  if (readOnly) return <Dialog open onClose={onClose} title={slot?.subjectName || 'Subject details'}
+    description={cls.deptCode+' · Semester '+cls.semester+' · Division '+division.name}
+    footer={<Button variant="outline" onClick={onClose}>Close</Button>}>
+    <p className="text-sm">{WEEKDAYS[slot.weekday]} · P{slot.period} · {slot.professorName || 'Faculty pending'}</p>
+    <p className="text-sm text-muted-foreground">{slot.roomName || 'Room not assigned'}</p>
+  </Dialog>;
   return <Dialog open onClose={onClose} title={subject?.name || slot?.subjectName || 'Subject details'}
     description={cls.deptCode+' · Semester '+cls.semester+' · Division '+division.name}
     className="max-w-sm"

@@ -125,7 +125,8 @@ function makeMaps(divisions, subjects, professorsRows = []) {
  * commit=false → preview only. commit=true must run inside a transaction (we take a global advisory lock so two
  * managers cannot generate against stale data at the same time).
  */
-export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [], expectedAutoAssignments }) {
+export async function generateForClass(c, { deptId, semester, divisionIds = null, commit = false, seed = 1, keepLocked = true, userId = null, acknowledge = false, draftMoves = [], draftRooms = [], draftPositions = [], expectedAutoAssignments, sharedReservations = null }) {
+  if (commit && sharedReservations) throw badRequest('Shared previews must be revalidated before publishing.');
   if (commit) await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
   const cfg = await getConfig(c);
   const { divisions: all, subjects, teacherOf: originalTeacherOf } = await loadClass(c, deptId, semester);
@@ -142,7 +143,9 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     c.query(
       `SELECT division_id AS "divisionId", weekday, period, subject_id AS "subjectId", professor_id AS "professorId", room_id AS "roomId", session_type AS "sessionType", batch_key AS "batchKey", batch_id AS "batchId", session_id AS "sessionId", locked
          FROM timetable_slots WHERE division_id <> ALL($1::int[]) OR ($2::boolean AND locked)`, [scopeIds, keepLocked]);
-  const fixed = fixedRes.rows;
+  const fixed = sharedReservations
+    ? [...fixedRes.rows.filter(s => s.locked || !sharedReservations.scopeIds.has(s.divisionId)), ...sharedReservations.slots.filter(s => s.divisionId !== null)]
+    : fixedRes.rows;
   const lockedHere = fixed.filter((x) => scopeIds.includes(x.divisionId));
   const candidates = (await c.query(`SELECT u.id,u.full_name AS name,pp.dept_id AS "deptId",
     ARRAY(SELECT e.subject_id FROM professor_subject_expertise e WHERE e.professor_id=u.id) AS "expertiseIds",
@@ -208,7 +211,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
       throw conflict('Locked lectures do not match the theory faculty allocation. Review the locked slots.');
     return remaining;
   });
-  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed, facultyOnly:true });
+  const result = generatePracticalTimetable({ divisions, lessons, theoryLessons, config: cfg, availability, fixed, rooms, seed, facultyOnly:!sharedReservations });
   const electiveIds=subjects.filter(s=>s.kind==='elective' && s.labHours>0).map(s=>s.id);
   const practicalRows=(await c.query(`SELECT b.id,b.division_id AS "divisionId",b.subject_id AS "subjectId",b.batch_number AS "batchNumber",d.semester,d.name AS "divisionName"
       FROM practical_batches b LEFT JOIN divisions d ON d.id=b.division_id
@@ -270,7 +273,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
   }
   // Preserve configured division classrooms for theory; labs are selected per session.
   for (const slot of result.slots) {
-    if (slot.sessionType !== 'lab' && !lessons.some(l=>l.subjectId===slot.subjectId && l.kind==='elective' && l.groupId!=null && l.pickCount===1))
+    if (!sharedReservations && slot.sessionType !== 'lab' && !lessons.some(l=>l.subjectId===slot.subjectId && l.kind==='elective' && l.groupId!=null && l.pickCount===1))
       slot.roomId = divisions.find(d=>d.id===slot.divisionId)?.fixedClassroomId ?? null;
   }
   for (const choice of [...restoredRooms,...draftRooms]) {
@@ -308,7 +311,7 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     divisionName:divisionById.get(x.divisionId)?.name, professorName:professorById.get(x.professorId),
     roomName:rooms.find(r=>r.id===x.roomId)?.name ?? null,
   }));
-  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:true});
+  const report = timetableValidation({quotas, slots:reportSlots, scopeIds, divisions, rooms, lessons, workloadWarnings:warnings, ignoreRooms:!sharedReservations});
   const unavailable = result.slots.filter(s=>!isAvailable(availability,s.professorId,s.weekday,periods.find(p=>p.period===s.period)));
   if (unavailable.length) {
     report.conflicts.availability = unavailable.map(s=>({divisionId:s.divisionId,subjectId:s.subjectId,weekday:s.weekday,period:s.period}));
@@ -356,6 +359,30 @@ export async function generateForClass(c, { deptId, semester, divisionIds = null
     professorName: teacherName.get(x.professorId), roomName: rooms.find((r) => r.id === x.roomId)?.name ?? null, locked: !!x.locked,
   }));
   return { quotas, report, autoAssignments, workloadWarnings: warnings, committed: commit, seed, cost: result.cost, placed: result.slots.length, kept: lockedHere.length, unplaced, slots: preview };
+}
+
+/** Preview a semester parity across departments against one shared set of reservations.
+ * Existing unlocked slots in the selected scope are replaced in the simulation only.
+ * Locked slots and saved slots outside the scope remain reserved. No database writes.
+ */
+export async function previewSemesterSet(c, { mode, seed = 1 }) {
+  if (!['odd', 'even'].includes(mode)) throw badRequest('Choose odd or even semesters.');
+  const semesters = mode === 'odd' ? [1, 3, 5, 7] : [2, 4, 6, 8];
+  const { rows } = await c.query(`SELECT dv.id, dv.dept_id AS "deptId", dv.semester, d.code AS "deptCode"
+    FROM divisions dv JOIN departments d ON d.id=dv.dept_id
+    WHERE dv.semester=ANY($1::int[]) ORDER BY dv.semester, d.code, dv.id`, [semesters]);
+  const scopeIds = new Set(rows.map(d => d.id));
+  const classes = [...new Map(rows.map(d => [`${d.deptId}|${d.semester}`, d])).values()];
+  const reservations = [];
+  const previews = [];
+  for (const cls of classes) {
+    const preview = await generateForClass(c, { deptId: cls.deptId, semester: cls.semester,
+      seed, sharedReservations: { scopeIds, slots: reservations } });
+    // Locked slots are already included by generateForClass in every iteration.
+    reservations.push(...preview.slots.filter(s => s.draftIndex != null));
+    previews.push({ deptId: cls.deptId, deptCode: cls.deptCode, semester: cls.semester, ...preview });
+  }
+  return { mode, seed, previews };
 }
 
 export function mapSlotError(e) {

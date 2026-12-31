@@ -365,6 +365,14 @@ r.get('/slots', staff, validate({ query: z.object({ divisionId: z.coerce.number(
     res.json({ config: cfg, periods: buildPeriods(cfg), slots: await tt.listSlots(pool, 't.division_id=$1', [req.query.divisionId]) });
   }));
 
+r.post('/generate-semester-set', adminOnly, validate({ body: strictObj({
+  mode: z.enum(['odd', 'even']), seed: z.number().int().min(1).max(1000000).optional(),
+}) }), asyncHandler(async (req, res) => {
+  const seed = req.body.seed ?? 1 + Math.floor(Math.random() * 100000);
+  const out = await withTransaction(c => tt.previewSemesterSet(c, { ...req.body, seed }), { isolation: 'REPEATABLE READ' });
+  res.json(out);
+}));
+
 r.post('/generate', staff,
   validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), divisionIds: z.array(z.number().int().positive()).min(1).max(12).optional(), commit: z.boolean().default(false), seed: z.number().int().min(1).max(1_000_000).optional(), keepLocked: z.boolean().default(true), acknowledge: z.boolean().optional(), expectedAutoAssignments:z.array(z.object({subjectId:z.number().int().positive(),divisionId:z.number().int().positive(),professorId:z.string().uuid()}).strict()).max(5000).optional(), draftPositions: z.array(z.object({
     divisionId:z.number().int().positive(),subjectId:z.number().int().positive(),sessionType:z.enum(['theory','lab']),
