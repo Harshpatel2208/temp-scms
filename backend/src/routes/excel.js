@@ -30,8 +30,8 @@ async function semesterMarksContext(deptId, semester) {
   const { rows: departments } = await query('SELECT id, code FROM departments WHERE id=$1', [deptId]);
   if (!departments[0]) throw badRequest('Department not found');
   const { rows: students } = await query(
-    `SELECT sp.enrollment_no, u.id AS user_id, u.full_name FROM student_profiles sp JOIN users u ON u.id=sp.user_id
-      WHERE sp.dept_id=$1 AND sp.semester=$2 AND u.status='active' ORDER BY lower(sp.enrollment_no)`, [deptId, semester]);
+    `SELECT sp.enrollment_no, u.id AS user_id, u.full_name FROM result_class_roster rc JOIN student_profiles sp ON sp.user_id=rc.user_id JOIN users u ON u.id=sp.user_id
+      WHERE rc.dept_id=$1 AND rc.semester=$2 AND u.status='active' ORDER BY lower(sp.enrollment_no)`, [deptId, semester]);
   const { rows: exams } = await query(
     `SELECT e.id, e.name, e.kind, e.max_marks, s.code AS subject_code, s.name AS subject_name
        FROM exams e JOIN subjects s ON s.id=e.subject_id
@@ -131,8 +131,8 @@ r.post(
       if (!req.query.examId) throw badRequest('examId query parameter is required');
       const exam = await assertExamAccess(req.user, req.query.examId);
       const { rows: stu } = await query(
-        `SELECT lower(sp.enrollment_no) AS e, sp.user_id FROM student_profiles sp JOIN users u ON u.id=sp.user_id
-          WHERE sp.dept_id=$1 AND sp.semester=$2 AND u.status='active' AND ($3::int[] IS NULL OR sp.division_id = ANY($3::int[]))`, [exam.dept_id, exam.semester, exam.scopeIds]);
+        `SELECT lower(sp.enrollment_no) AS e, sp.user_id FROM result_class_roster rc JOIN student_profiles sp ON sp.user_id=rc.user_id JOIN users u ON u.id=sp.user_id
+          WHERE rc.dept_id=$1 AND rc.semester=$2 AND u.status='active' AND ($3::int[] IS NULL OR rc.division_id = ANY($3::int[]))`, [exam.dept_id, exam.semester, exam.scopeIds]);
       const map = new Map(stu.map((s) => [s.e, s.user_id]));
       const good = [];
       for (const row of rows) {

@@ -33,11 +33,15 @@ function ClassList({ deptId, semester, onDemote }) {
   const students = q.data?.students ?? [];
   const decisionOf = (s) => changed[s.id] ?? s.suggested;
   const picked = students.filter((s) => decisionOf(s) !== 'wait' && !(s.detained && changed[s.id] === undefined)); // already-detained students are left alone unless the admin picks an action
-  const overrides = picked.filter((s) => decisionOf(s) !== s.suggested);
+  const overrides = picked.filter((s) => decisionOf(s) !== s.suggested && !(decisionOf(s) === 'confirm' && s.canConfirm));
   const count = (a) => picked.filter((s) => decisionOf(s) === a).length;
   const apply = useMutation({
-    mutationFn: () => api.post('/admin/promotion/apply', { deptId, semester, decisions: picked.map((s) => ({ studentId: s.id, action: decisionOf(s), ...(decisionOf(s) !== s.suggested && { reason: reason.trim() }) })) }),
-    onSuccess: (r) => { toast.success(`${r.promoted} promoted, ${r.graduated} graduated, ${r.detained} detained`); setChanged({}); setReason(''); setConfirm(false); qc.invalidateQueries({ queryKey: ['promo'] }); qc.invalidateQueries({ queryKey: ['tt'] }); },
+    mutationFn: () => api.post('/admin/promotion/apply', { deptId, semester, decisions: picked.map((s) => ({ studentId: s.id, action: decisionOf(s), ...(overrides.includes(s) && { reason: reason.trim() }) })) }),
+    onSuccess: (r) => {
+      const counts = [[r.promoted, 'promoted'], [r.graduated, 'graduated'], [r.detained, 'detained'], [r.provisional, 'provisionally promoted'], [r.confirmed, 'confirmed']];
+      toast.success(counts.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(', '));
+      setChanged({}); setReason(''); setConfirm(false); qc.invalidateQueries({ queryKey: ['promo'] }); qc.invalidateQueries({ queryKey: ['tt'] });
+    },
     onError: (e) => { setConfirm(false); toast.error(e.message); },
   });
   if (q.isLoading) return <Skeleton className="h-64" />;
@@ -51,7 +55,7 @@ function ClassList({ deptId, semester, onDemote }) {
         {waiting > 0 && <p className="rounded-md bg-warning/10 px-3 py-2 text-sm text-warning">{waiting} of {students.length} students do not have all final results published yet. They are left as they are.</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Input className="max-w-xs" placeholder="Find student…" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }} />
-          <Button disabled={!picked.length} onClick={() => setConfirm(true)}><GraduationCap className="h-4 w-4" />Promote class ({count('promote')} up · {count('detain')} detain)</Button>
+          <Button disabled={!picked.length} onClick={() => setConfirm(true)}><GraduationCap className="h-4 w-4" />Review decisions ({picked.length})</Button>
         </div>
         <div className="scroll-thin overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
@@ -65,7 +69,11 @@ function ClassList({ deptId, semester, onDemote }) {
                   <td className="px-3 py-2">{s.failed.length ? <span className="text-destructive" title={s.failed.join(', ')}>{s.failed.length} · {s.failed.slice(0, 3).join(', ')}{s.failed.length > 3 ? '…' : ''}</span> : s.missing.length ? <span className="text-xs text-muted-foreground">results awaited ({s.missing.length})</span> : 'none'}</td>
                   <td className="px-3 py-2"><div className="flex flex-wrap gap-1">{s.detained && <Badge tone="warning">detained</Badge>}{s.attendancePct != null && s.attendancePct < 75 && <Badge tone="warning">attendance {s.attendancePct}%</Badge>}{s.feeDue > 0 && <Badge tone="warning">fees due</Badge>}</div></td>
                   <td className="px-3 py-2"><Select className="h-8 w-36 text-xs" aria-label={`Decision for ${s.name}`} value={s.detained && changed[s.id] === undefined ? 'wait' : decisionOf(s)} onChange={(e) => setChanged((c) => ({ ...c, [s.id]: e.target.value }))}>
-                    <option value="promote">{s.final ? 'Graduate' : 'Promote'}</option><option value="detain">Detain</option><option value="wait">Leave as is</option></Select></td>
+                    {s.provisional ? <option value="confirm" disabled={!s.resultsReady}>Confirm promotion</option> : <>
+                      <option value="promote">{s.final ? 'Graduate' : 'Promote'}</option>
+                      {!s.final && !s.detained && !s.resultsReady && <option value="provisional">Promote provisionally</option>}
+                      <option value="detain">Detain</option>
+                    </>}<option value="wait">{s.provisional ? 'Provisional · pending confirmation' : 'Leave as is'}</option></Select></td>
                   <td className="px-3 py-2 text-right">{semester > 1 && <Button size="sm" variant="ghost" onClick={() => onDemote({ id: s.id, name: s.name })}><ArrowDownCircle className="h-3.5 w-3.5" />Demote</Button>}</td>
                 </tr>))}
             </tbody>
@@ -73,7 +81,7 @@ function ClassList({ deptId, semester, onDemote }) {
         </div>
         {pages > 1 && <div className="flex items-center justify-end gap-2 text-xs"><Button size="sm" variant="outline" disabled={!at} onClick={() => setPage(at - 1)}>Previous</Button>Page {at + 1} of {pages}<Button size="sm" variant="outline" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>Next</Button></div>}
       </CardContent>
-      <Dialog open={confirm} onClose={() => setConfirm(false)} title={`Confirm semester ${semester}`} description={`${count('promote')} student(s) ${students[0]?.final ? 'graduate' : `move to semester ${semester + 1}`}, ${count('detain')} detained, ${students.length - picked.length} left as they are.`}
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title={`Confirm semester ${semester} decisions`} description={`${count('promote')} regular promotions or graduations, ${count('provisional')} provisional promotions, ${count('confirm')} confirmations, ${count('detain')} detentions.`}
         footer={<><Button variant="outline" onClick={() => setConfirm(false)}>Cancel</Button><Button loading={apply.isPending} disabled={overrides.length > 0 && reason.trim().length < 3} onClick={() => apply.mutate()}>Confirm</Button></>}>
         {overrides.length > 0 ? <Field label={`Reason for the ${overrides.length} decision(s) you changed`}><Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} autoFocus /></Field> : <p className="text-sm text-muted-foreground">Students are told on their portal. You can demote anyone afterwards.</p>}
       </Dialog>
@@ -95,7 +103,7 @@ export default function Promotion() {
   const sems = q.data.classes.filter((c) => c.deptId === Number(deptId));
   return (
     <>
-      <PageHeader title="Promotion" description="When a class has finished its final exams and the results are published, choose it here and promote it." />
+      <PageHeader title="Promotion" description="Move students provisionally while results are pending. Return to the original semester to confirm once results are published." />
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ value: 'rule', label: '1. Promotion rule', icon: Save }, { value: 'promote', label: '2. Promote a class', icon: GraduationCap }, { value: 'history', label: '3. Recent decisions', icon: ArrowDownCircle }]} />
       <div className={tab === 'rule' ? undefined : 'hidden'}>
         <Card className="max-w-xl"><CardContent className="flex flex-wrap items-end gap-3">
@@ -119,7 +127,7 @@ export default function Promotion() {
                 <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                   <div><p><b>{h.full_name}</b> <span className="font-mono text-[11px] text-muted-foreground">{h.enrollment_no}</span> — {h.action} {h.from_semester !== h.to_semester ? `(semester ${h.from_semester} → ${h.to_semester})` : `(semester ${h.from_semester})`}</p>
                     <p className="text-xs text-muted-foreground">{fmtDateTime(h.created_at)}{h.reason ? ` · ${h.reason}` : ''}</p></div>
-                  {(h.action === 'promoted' || h.action === 'graduated') && h.current_semester === h.to_semester && <Button size="sm" variant="outline" onClick={() => setDemote({ id: h.student_id, name: h.full_name })}>Demote</Button>}
+                  {['promoted', 'graduated', 'provisional', 'confirmed'].includes(h.action) && h.current_semester === h.to_semester && <Button size="sm" variant="outline" onClick={() => setDemote({ id: h.student_id, name: h.full_name })}>Demote</Button>}
                 </li>))}
             </ul>)}
         </CardContent>

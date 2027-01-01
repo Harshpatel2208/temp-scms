@@ -160,8 +160,8 @@ r.get('/exams/:id/marks', requireModule('professor', 'marks'), validate({ params
   const exam = await assertExamAccess(req.user, req.params.id);
   const { rows } = await query(
     `SELECT u.id AS student_id, u.full_name, sp.enrollment_no, m.marks, dv.name AS division_name
-       FROM student_profiles sp JOIN users u ON u.id=sp.user_id LEFT JOIN marks m ON m.student_id=u.id AND m.exam_id=$3 LEFT JOIN divisions dv ON dv.id=sp.division_id
-      WHERE sp.dept_id=$1 AND sp.semester=$2 AND u.status='active' AND ($4::int[] IS NULL OR sp.division_id = ANY($4::int[])) ORDER BY sp.enrollment_no`, [exam.dept_id, exam.semester, exam.id, exam.scopeIds]);
+       FROM result_class_roster rc JOIN student_profiles sp ON sp.user_id=rc.user_id JOIN users u ON u.id=sp.user_id LEFT JOIN marks m ON m.student_id=u.id AND m.exam_id=$3 LEFT JOIN divisions dv ON dv.id=rc.division_id
+      WHERE rc.dept_id=$1 AND rc.semester=$2 AND u.status='active' AND ($4::int[] IS NULL OR rc.division_id = ANY($4::int[])) ORDER BY sp.enrollment_no`, [exam.dept_id, exam.semester, exam.id, exam.scopeIds]);
   res.json({ exam: { id: exam.id, name: exam.name, max_marks: exam.max_marks, published: exam.published, subject_name: exam.subject_name }, rows });
 }));
 
@@ -180,7 +180,7 @@ r.put(
 
     const saved = await withTransaction(async (c) => {
       const { rows: roster } = await c.query(
-        `SELECT sp.user_id FROM student_profiles sp JOIN users u ON u.id=sp.user_id WHERE sp.dept_id=$1 AND sp.semester=$2 AND u.status='active' AND ($3::int[] IS NULL OR sp.division_id = ANY($3::int[]))`, [exam.dept_id, exam.semester, exam.scopeIds]);
+        `SELECT sp.user_id FROM result_class_roster rc JOIN student_profiles sp ON sp.user_id=rc.user_id JOIN users u ON u.id=sp.user_id WHERE rc.dept_id=$1 AND rc.semester=$2 AND u.status='active' AND ($3::int[] IS NULL OR rc.division_id = ANY($3::int[]))`, [exam.dept_id, exam.semester, exam.scopeIds]);
       const allowed = new Set(roster.map((x) => x.user_id));
       if (entries.some((e) => !allowed.has(e.studentId))) throw badRequest('Submission contains students who are not in your divisions of this subject');
       const set = entries.filter((e) => e.marks !== null);

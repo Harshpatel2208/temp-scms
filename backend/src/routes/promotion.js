@@ -20,7 +20,7 @@ r.put('/settings', validate({ body: strictObj({ maxFailed: z.number().int().min(
   res.json({ ok: true });
 }));
 r.get('/preview', validate({ query: z.object({ deptId: num, semester: num.max(12) }) }), asyncHandler(async (req, res) => res.json(await p.preview(pool, req.query.deptId, req.query.semester))));
-r.post('/apply', validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), decisions: z.array(strictObj({ studentId: z.string().uuid(), action: z.enum(['promote', 'detain']), reason: reason.optional() })).min(1).max(1000) }) }), asyncHandler(async (req, res) => {
+r.post('/apply', validate({ body: strictObj({ deptId: z.number().int().positive(), semester: z.number().int().min(1).max(12), decisions: z.array(strictObj({ studentId: z.string().uuid(), action: z.enum(['promote', 'detain', 'provisional', 'confirm']), reason: reason.optional() })).min(1).max(1000) }) }), asyncHandler(async (req, res) => {
   const out = await withTransaction((c) => p.apply(c, req.user.id, req.body));
   await audit(req.user.id, 'promotion.apply', 'class', `${req.body.deptId}/${req.body.semester}`, out);
   res.json(out);

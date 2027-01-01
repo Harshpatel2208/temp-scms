@@ -8,24 +8,33 @@ export const maxFailed = async (db) => (await db.query('SELECT max_failed FROM p
 
 /** Every class that has students, with the length of its programme. */
 export const classes = async (db) => (await db.query(
-  `SELECT d.id AS "deptId", d.code AS "deptCode", sp.semester, count(*)::int AS students, count(*) FILTER (WHERE sp.detained)::int AS detained
+  `SELECT d.id AS "deptId", d.code AS "deptCode", COALESCE(pp.from_semester, sp.semester) AS semester,
+          count(*)::int AS students, count(*) FILTER (WHERE sp.detained)::int AS detained
      FROM student_profiles sp JOIN users u ON u.id = sp.user_id AND u.status = 'active' JOIN departments d ON d.id = sp.dept_id
-    WHERE sp.graduated_at IS NULL GROUP BY d.id, d.code, sp.semester ORDER BY d.code, sp.semester`)).rows;
+     LEFT JOIN provisional_promotions pp ON pp.student_id=sp.user_id
+    WHERE sp.graduated_at IS NULL GROUP BY d.id, d.code, COALESCE(pp.from_semester, sp.semester) ORDER BY d.code, semester`)).rows;
 
 /** Each student of the class with SPI, uncleared failed subjects, missing results and the suggested decision. */
 export async function preview(db, deptId, semester) {
   const grading = await getGrading();
   const limit = await maxFailed(db);
   const { rows: students } = await db.query(
-    `SELECT u.id, u.full_name, sp.enrollment_no, sp.detained, dv.name AS division, COALESCE(pr.duration_semesters, 8)::int AS duration
+    `SELECT u.id, u.full_name, sp.enrollment_no, sp.detained, dv.name AS division,
+            pp.student_id IS NOT NULL AS provisional, COALESCE(pr.duration_semesters, 8)::int AS duration
        FROM student_profiles sp JOIN users u ON u.id = sp.user_id AND u.status = 'active' LEFT JOIN divisions dv ON dv.id = sp.division_id LEFT JOIN programs pr ON pr.id = sp.program_id
-      WHERE sp.dept_id = $1 AND sp.semester = $2 AND sp.graduated_at IS NULL ORDER BY sp.enrollment_no`, [deptId, semester]);
+       LEFT JOIN provisional_promotions pp ON pp.student_id=sp.user_id
+      WHERE sp.dept_id = $1 AND COALESCE(pp.from_semester, sp.semester) = $2
+        AND (pp.student_id IS NULL OR sp.semester = pp.from_semester + 1)
+        AND sp.graduated_at IS NULL ORDER BY sp.enrollment_no`, [deptId, semester]);
   const ids = students.map((s) => s.id);
   if (!ids.length) return { maxFailed: limit, students: [] };
   // subjects of the running semester (roster) plus every earlier subject the student has marks in
   const { rows } = await db.query(
     `WITH taken AS (
        SELECT student_id, subject_id FROM subject_roster WHERE student_id = ANY($1::uuid[])
+       UNION SELECT r.user_id, s.id FROM result_class_roster r
+         JOIN subjects s ON s.dept_id=r.dept_id AND s.semester=r.semester
+        WHERE r.user_id=ANY($1::uuid[]) AND r.semester=$2 AND s.kind='core' AND s.archived_at IS NULL
        UNION SELECT m.student_id, e.subject_id FROM marks m JOIN exams e ON e.id = m.exam_id WHERE m.student_id = ANY($1::uuid[]))
      SELECT t.student_id, s.id AS subject_id, s.code, s.credits, s.semester, e.kind, e.max_marks, e.published, m.marks
        FROM taken t JOIN subjects s ON s.id = t.subject_id AND s.semester <= $2
@@ -56,7 +65,9 @@ export async function preview(db, deptId, semester) {
       const suggested = noResult ? 'wait' : final ? (failed.length ? 'wait' : 'promote') : failed.length > limit ? 'detain' : 'promote';
       return {
         id: s.id, name: s.full_name, enrollmentNo: s.enrollment_no, division: s.division, detained: s.detained, final,
-        spi: noResult ? null : summarizeSemester(current).spi, failed: failed.sort(), missing: missing.sort(), suggested,
+        spi: noResult ? null : summarizeSemester(current).spi, failed: failed.sort(), missing: missing.sort(),
+        suggested: s.provisional ? 'wait' : suggested, resultsReady: !noResult, provisional: s.provisional,
+        canConfirm: s.provisional && suggested === 'promote',
         attendancePct: att.get(s.id) ?? null, feeDue: due.get(s.id) ?? 0,
       };
     }),
@@ -81,13 +92,26 @@ async function moveTo(c, studentId, semester) {
 /** Applies the admin's decisions. Results are recomputed here; going against the suggestion needs a reason. Students not listed stay untouched. */
 export async function apply(c, adminId, { deptId, semester, decisions }) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('timetable'))");
+  if (new Set(decisions.map(d => d.studentId)).size !== decisions.length) throw badRequest('Duplicate student in promotion decisions');
   const now = new Map((await preview(c, deptId, semester)).students.map((s) => [s.id, s]));
   const out = { promoted: 0, graduated: 0, detained: 0 };
   for (const d of decisions) {
     const s = now.get(d.studentId);
     if (!s) throw badRequest('A selected student is no longer in this class — reload the list');
-    if (d.action !== s.suggested && !d.reason) throw badRequest(`Give a reason for ${s.name}: the results suggest "${s.suggested}"`);
     const base = { studentId: s.id, from: semester, failed: s.failed, spi: s.spi, reason: d.reason, by: adminId };
+    if (s.provisional) {
+      if (d.action !== 'confirm' || !s.resultsReady)
+        throw badRequest(`Publish the previous semester's results before confirming ${s.name}'s provisional promotion.`);
+      if (!s.canConfirm && !d.reason) throw badRequest(`Give a reason to confirm ${s.name} above the failed-subject limit.`);
+      await c.query('DELETE FROM provisional_promotions WHERE student_id=$1', [s.id]);
+      await record(c, { ...base, to: semester + 1, action: 'confirmed' });
+      out.confirmed = (out.confirmed ?? 0) + 1;
+      continue;
+    }
+    if (d.action === 'confirm') throw badRequest('No provisional promotion to confirm.');
+    if (d.action === 'provisional' && (s.final || s.detained || s.resultsReady))
+      throw badRequest('Provisional promotion is for continuing students awaiting final results.');
+    if (d.action !== s.suggested && !d.reason) throw badRequest(`Give a reason for ${s.name}: the results suggest "${s.suggested}"`);
     if (d.action === 'detain') {
       await c.query('UPDATE student_profiles SET detained=true, detained_at=now(), detained_note=$2 WHERE user_id=$1', [s.id, d.reason || `${s.failed.length} failed subjects`]);
       await record(c, { ...base, to: semester, action: 'detained' }); out.detained += 1;
@@ -103,7 +127,13 @@ export async function apply(c, adminId, { deptId, semester, decisions }) {
       await record(c, { ...base, to: semester, action: 'graduated' }); out.graduated += 1;
     } else {
       await moveTo(c, s.id, semester + 1);
-      await record(c, { ...base, to: semester + 1, action: 'promoted' }); out.promoted += 1;
+      if (d.action === 'provisional') {
+        await c.query('INSERT INTO provisional_promotions (student_id,from_semester) VALUES ($1,$2)', [s.id, semester]);
+        await record(c, { ...base, to: semester + 1, action: 'provisional' });
+        out.provisional = (out.provisional ?? 0) + 1;
+      } else {
+        await record(c, { ...base, to: semester + 1, action: 'promoted' }); out.promoted += 1;
+      }
     }
   }
   return out;
@@ -122,6 +152,7 @@ export async function demote(c, adminId, { studentId, reason }) {
     await moveTo(c, studentId, to);
   }
   await c.query('DELETE FROM student_semester_history WHERE student_id=$1 AND semester >= $2', [studentId, to]);
+  await c.query('DELETE FROM provisional_promotions WHERE student_id=$1', [studentId]);
   await record(c, { studentId, from: s.semester, to, action: 'demoted', reason, by: adminId });
   return { semester: to };
 }

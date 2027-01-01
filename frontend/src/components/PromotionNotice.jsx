@@ -4,6 +4,8 @@ import { api } from '@/lib/api';
 
 const TEXT = {
   promoted: (n) => `Congratulations! You have been promoted to semester ${n.to_semester}.`,
+  provisional: (n) => `You can attend semester ${n.to_semester} while your semester ${n.from_semester} results are pending.`,
+  confirmed: (n) => `Your promotion to semester ${n.to_semester} has been confirmed.`,
   graduated: () => 'Congratulations! You have completed your final semester.',
   detained: (n) => `You have been detained in semester ${n.to_semester}. Please contact your class teacher or the office.`,
   demoted: (n) => `Your semester has been changed to semester ${n.to_semester}. Please contact the office if you have questions.`,

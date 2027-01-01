@@ -20,7 +20,7 @@ if (workers > 1 && cluster.isPrimary) {
   process.on('SIGINT', stop);
 } else {
   const { createApp } = await import('./app.js');
-  const { pool } = await import('./db.js');
+  const { pool, withTransaction } = await import('./db.js');
   const { purgeIdempotencyKeys } = await import('./middleware/idempotency.js');
 
   await pool.query(`ALTER TABLE subjects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
@@ -79,6 +79,11 @@ CREATE OR REPLACE VIEW subject_teachers AS
     await pool.query(await readFile(new URL('./sql/exemptProjectLibrary.sql', import.meta.url), 'utf8'));
   }
   await pool.query(await readFile(new URL('./sql/addM101M107.sql', import.meta.url), 'utf8'));
+  const provisionalPromotionSql = await readFile(new URL('./sql/provisionalPromotion.sql', import.meta.url), 'utf8');
+  await withTransaction(async c => {
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('provisional-promotion-schema'))");
+    await c.query(provisionalPromotionSql);
+  });
 
   const server = http.createServer(createApp());
   // Tuned for many keep-alive browser connections behind a proxy

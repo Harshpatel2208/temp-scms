@@ -26,6 +26,10 @@ export async function loadResults(db, studentId, { viewer = 'student', history =
     `SELECT s.id AS subject_id, s.code, s.name, s.credits, s.semester, e.id AS exam_id, e.name AS exam_name, e.kind, e.exam_date, e.max_marks, e.published, m.marks
        FROM subjects s JOIN exams e ON e.subject_id = s.id LEFT JOIN marks m ON m.exam_id = e.id AND m.student_id = $1
       WHERE s.id IN (SELECT subject_id FROM subject_roster WHERE student_id = $1
+                     UNION SELECT e0.subject_id FROM marks m0 JOIN exams e0 ON e0.id=m0.exam_id
+                       JOIN subjects previous ON previous.id=e0.subject_id
+                       JOIN student_semester_history h ON h.student_id=m0.student_id AND h.semester=previous.semester
+                      WHERE m0.student_id=$1
                      ${history ? 'UNION SELECT e2.subject_id FROM marks m2 JOIN exams e2 ON e2.id = m2.exam_id WHERE m2.student_id = $1' : ''})
       ORDER BY s.code, e.exam_date, e.id`, [studentId]);
   const by = new Map();

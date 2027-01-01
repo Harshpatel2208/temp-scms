@@ -54,6 +54,7 @@ try {
   }
   if (!migrate) await client.query(fs.readFileSync(file, 'utf8'));
   await applyUpgrades();
+  await client.query(fs.readFileSync(path.join(root, 'backend', 'src', 'sql', 'provisionalPromotion.sql'), 'utf8'));
   if (demo) { const { applyFullDemo } = await import('./seed-full-demo.mjs'); await applyFullDemo(client); console.log('Added demo data for semesters 1-8.'); }
   if (demo || process.argv.includes('--generate-timetables')) {
     // generate a starter timetable for every class that has divisions + subjects

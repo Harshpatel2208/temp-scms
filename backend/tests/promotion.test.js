@@ -97,6 +97,32 @@ describe('promotion by class (real PostgreSQL)', { skip }, () => {
     const h = (await api('GET', `/api/admin/promotion/history?deptId=${dept}`, { token: admin.token })).body;
     assert.equal(h[0].action, 'demoted');
   });
+  test('provisional promotion opens the next semester and accepts old marks before confirmation', async () => {
+    const promoted = await apply([{ studentId: nomarks, action: 'provisional', reason: 'Semester 4 has started' }]);
+    assert.equal(promoted.status, 200);
+    assert.equal(promoted.body.provisional, 1);
+    assert.equal((await profile(nomarks)).semester, 4);
+    assert.ok((await preview(3)).students.find(s => s.id === nomarks).provisional);
+    assert.ok(!(await preview(4)).students.some(s => s.id === nomarks));
+    assert.equal((await apply([{ studentId: nomarks, action: 'confirm' }])).status, 400);
+    const { rows: exams } = await pool.query(`SELECT e.id,e.max_marks FROM exams e
+      JOIN subject_roster r ON r.subject_id=e.subject_id AND r.student_id=$1
+      JOIN subjects s ON s.id=e.subject_id WHERE s.semester=3 AND e.kind='endsem'`, [good]);
+    assert.ok(exams.length);
+    for (const exam of exams) {
+      const route = `/api/professor/exams/${exam.id}/marks`;
+      const roster = await api('GET', route, { token: admin.token });
+      assert.equal(roster.status, 200);
+      assert.ok(roster.body.rows.some(s => s.student_id === nomarks));
+      const saved = await api('PUT', route, { token: admin.token, body: { entries: [{ studentId: nomarks, marks: Number(exam.max_marks) }] } });
+      assert.equal(saved.status, 200);
+    }
+    const confirmed = await apply([{ studentId: nomarks, action: 'confirm' }]);
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.confirmed, 1);
+    assert.equal((await profile(nomarks)).semester, 4);
+    assert.ok(!(await preview(3)).students.some(s => s.id === nomarks));
+  });
   test('in the final semester promoting means graduating', async () => {
     await pool.query('UPDATE programs SET duration_semesters=3 WHERE dept_id=$1', [dept]);
     const r = await apply([{ studentId: good, action: 'promote' }]);
